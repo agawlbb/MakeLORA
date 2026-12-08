@@ -1,21 +1,29 @@
-## December 8, 2026 — request-driven PHP correction
+## December 8, 2026 — request-driven PHP correction released
 
-Build 19 completed TestFlight processing with the superseded app-wide WebSocket
-client. The replacement removes that connection and watches pending work only
-while its screen is visible in the foreground, using the existing PHP API.
-Backend preparation removes the dedicated event container, uses single-deadline
-PHP tasks for real pending generations, limits recovery to twelve hours, and
-cleans historical job metadata. Deployment and replacement release are authorized;
-validation and delivery are in progress. The existing tester audience is unchanged.
+Backend deployment and TestFlight build **20** finished and verified. App source
+`1b62b3c`; backend `47c7467`; infrastructure `aba2491`. Release workflow
+[48072324669](https://github.com/agawlbb/MakeLORA/actions/runs/48072324669) uses
+the existing standard `xcode-27` runner. Apple reports VALID, not expired,
+IN_BETA_TESTING, and automatic notification enabled. The build belongs to the
+existing internal group with its single intended tester; no individual testers,
+new groups, public links or audience expansion were introduced.
 
-# Build and TestFlight
+The app opens an authenticated PHP status stream only while its visible
+foreground screen displays pending work. The separate event container and
+permanent FileBeans connection are removed. One-time PHP tasks handle real
+pending deadlines, with recovery capped at twelve hours. Historical job metadata
+is corrected, all completed-job deadlines are cleared, and saved media remains.
+Public TLS/authentication checks, real PHP streams, FileBeans connection lifecycle,
+disconnect cleanup, VM SQL migration/race checks, provider/media mocks, server CI,
+and the full iPad test/build/sign/upload path pass. The original shared frontend
+and fourteen unrelated container IDs are preserved. Temporary verification state,
+retired image/source/coordination files and disposable test caches are removed;
+no local IPA, image archive or deployment bundle was retained. Disposable
+processing artifacts from builds 19 and 20 are removed after recording these
+verification conclusions.
 
-The workflows follow [FanControlWatch](https://github.com/agawlbb/FanControlWatch)'s existing procedure, adapted to one iPhone and iPad app with no Watch target or push capabilities.
-
-- Apple team: `FKR675M7PM`
-- Bundle identifier: `dev.makelora.app`
-- Initial version: `0.1.0`
-- Supported devices: iPhone in portrait and iPad in portrait or either landscape orientation; iOS/iPadOS 17+
+Build 19 completed earlier with the superseded app-wide connection; its old event
+route now returns 403 so it stops reconnecting. Use build 20 for scoped live status.
 
 ## One-time setup
 

@@ -47,9 +47,11 @@ outbox/socket, daemon packages and deployment candidates are absent.
 
 TestFlight build 20 is in workflow
 [48072324669](https://github.com/agawlbb/MakeLORA/actions/runs/48072324669), with
-client source `1b62b3c`, on the standard `xcode-27` runner. iPad tests passed;
-archive/upload/Apple verification remain in progress. Build 19 completed earlier
-with the retired app-wide connection. No FileBeans mobile/Pi changes are needed.
+client source `1b62b3c`, on the standard `xcode-27` runner. Tests, signing and
+upload passed; Apple independently reports VALID and IN_BETA_TESTING in the
+existing one-tester internal group, with no audience changes. Release finished
+and verified. Build 19 completed earlier with the retired app-wide connection.
+No FileBeans mobile/Pi changes are needed.
 
 ### Media cancellation and TCP retention
 
