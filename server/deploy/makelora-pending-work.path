@@ -1,0 +1,10 @@
+[Unit]
+Description=Wake MakeLORA only when a request changes pending work
+After=docker.service
+
+[Path]
+PathExists=/opt/services/shared-frontend/data/makelora/private/work/requested
+Unit=makelora-pending-work.service
+
+[Install]
+WantedBy=multi-user.target

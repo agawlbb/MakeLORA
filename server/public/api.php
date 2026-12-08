@@ -39,6 +39,10 @@ try {
     if ($action==='disconnect' && $_SERVER['REQUEST_METHOD']==='POST') {
         query("UPDATE makelora_devices SET status='revoked' WHERE id=?",[$row['id']]); jsonResponse(['status'=>'revoked']);
     }
+    if (in_array($action,['generation_watch','dataset_watch'],true)) {
+        require_once dirname(__DIR__).'/src/job-watch.php';
+        watchJobRequest($action==='generation_watch' ? 'gallery':'datasets',$row,$auth);
+    }
     if (str_starts_with($action,'dataset')) datasetsAPI($action,$row);
     if (in_array($action,['generation_video_source','models','generate','prediction','gallery','output','remove_output','dismiss_generation','cancel_retries','generation_details','generation_input'],true)) generationAPI($action,$row);
     fail('Unknown operation or method.',405);

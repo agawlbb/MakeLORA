@@ -126,7 +126,7 @@ class DatasetTests(unittest.TestCase):
             catch (InvalidArgumentException $e) { fail($e->getMessage()); }
         }
         if ($_GET['action']==='test_dataset_event') {
-            require_once dirname((new ReflectionFunction('datasetRead'))->getFileName()).'/event-work.php';
+            require_once dirname((new ReflectionFunction('datasetRead'))->getFileName()).'/pending-work.php';
             syncDatasetExports();jsonResponse(['ok'=>true]);
         }
         datasetsAPI($_GET['action'],['id'=>str_repeat('d',32),'status'=>'active']);

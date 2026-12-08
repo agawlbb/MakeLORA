@@ -6,7 +6,8 @@ import MakeLORACore
 
 struct ServerDatasetsView: View {
     @EnvironmentObject private var pairing: PairingStore
-    @EnvironmentObject private var events: ServerEventStore
+    var isSelected = true
+    private let statusStream = JobStatusStream()
     @Environment(\.scenePhase) private var phase
     @StateObject private var store = ServerDatasetStore()
     @State private var create = false
@@ -82,7 +83,14 @@ struct ServerDatasetsView: View {
             Button("OK", role: .cancel) { store.error = nil }
         } message: { Text(store.error ?? "") }
         .task(id: "\(pairing.credential?.server.absoluteString ?? "")-\(pairing.credential?.token ?? "")") { store.configure(pairing.credential); if pairing.credential != nil { await store.perform { try await store.refresh() } } }
-        .onChange(of: events.datasetRevision) { _, _ in store.datasetChanged() }
+        .task(id: "\(isSelected)-\(phase)-\(pairing.credential?.server.absoluteString ?? "")-\(pairing.credential?.token ?? "")-\(store.project?.id ?? "")-\(store.project?.processing == true)") {
+            guard isSelected, phase == .active, let credential = pairing.credential, let project = store.project, project.processing else { return }
+            await statusStream.watch(credential, action: "dataset_watch", id: project.id) { store.datasetChanged() }
+        }
+        .onChange(of: phase) { _, value in
+            if value == .active && isSelected { store.datasetChanged() }
+        }
+        .onChange(of: isSelected) { _, value in if value { store.datasetChanged() } }
     }
 }
 

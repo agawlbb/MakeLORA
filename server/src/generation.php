@@ -4,6 +4,7 @@ require_once __DIR__.'/private-session.php';
 require_once __DIR__.'/events.php';
 require_once __DIR__.'/retry-queue.php';
 require_once __DIR__.'/generation-recipes.php';
+require_once __DIR__.'/pending-work.php';
 require_once __DIR__.'/generation-models.php';
 require_once __DIR__.'/video-output.php';
 require_once __DIR__.'/generation-video.php';
@@ -138,10 +139,10 @@ function syncGeneration(array $job, bool $force=false, bool $direct=false): arra
     catch (ProviderFailure $error) {
         $next=gmdate('Y-m-d H:i:s',time()+$error->retryAfter);
         if ($error->httpStatus===404) {
-            query('UPDATE makelora_generations SET status=?,logs=? WHERE id=?',['failed',$error->getMessage(),$job['id']]);
+            query('UPDATE makelora_generations SET status=?,logs=?,next_retry_at=NULL,next_check_at=NULL,manual_check_at=NULL WHERE id=?',['failed',$error->getMessage(),$job['id']]);
             return storedPrediction(array_merge($job,['status'=>'failed','logs'=>$error->getMessage()]));
         }
-        query('UPDATE makelora_generations SET manual_check_at=?,next_check_at=? WHERE id=?',[$next,retryDate(time()+max(300,$error->retryAfter)),$job['id']]);
+        query('UPDATE makelora_generations SET manual_check_at=?,next_check_at=? WHERE id=?',[$next,(retryTimestamp($job['created_at'] ?? null)+GENERATION_RETRY_WINDOW>time() ? retryDate(min(retryTimestamp($job['created_at'])+GENERATION_RETRY_WINDOW,time()+max(300,$error->retryAfter))):null),$job['id']]);
         throw $error;
     }
     return archiveGenerationPrediction($job,$prediction);
@@ -184,6 +185,7 @@ function archiveGenerationPrediction(array $job,array $prediction,int $outputOff
             $job['logs']="Replicate generation failed$code. Check the image, prompt and LoRA compatibility before submitting again.";
         } elseif ($job['status']==='canceled') { $job['logs']='Generation canceled.'; }
         query('UPDATE makelora_generations SET status=?,logs=? WHERE id=?',[$job['status'],$job['logs'],$job['id']]);
+        if (in_array($job['status'],['succeeded','failed','canceled'],true)) query('UPDATE makelora_generations SET next_retry_at=NULL,next_check_at=NULL,manual_check_at=NULL WHERE id=?',[$job['id']]);
         $seed=$prediction['input']['seed'] ?? null;
         if (is_int($seed)) query('UPDATE makelora_generation_recipes SET resolved_seed=? WHERE generation_id=?',[$seed,$job['id']]);
         $db->commit();
@@ -268,12 +270,13 @@ function galleryPage(string $before=''): array {
     $rows=array_slice($rows,0,100);
     $jobs=[];
     if ($before==='') {
-        $jobs=query("SELECT id,model_name AS model,COALESCE(prompt,'') AS prompt,status,logs,provider_id,retry_enabled,retry_until,next_retry_at,retry_count,retry_cancelled_at FROM makelora_generations WHERE dismissed_at IS NULL AND status<>'succeeded' ORDER BY created_at DESC,id DESC LIMIT 100")->fetchAll();
+        $jobs=query("SELECT id,model_name AS model,COALESCE(prompt,'') AS prompt,status,logs,provider_id,retry_enabled,retry_until,next_retry_at,retry_count,retry_cancelled_at,retry_payload_key,created_at FROM makelora_generations WHERE dismissed_at IS NULL AND status<>'succeeded' ORDER BY created_at DESC,id DESC LIMIT 100")->fetchAll();
         foreach ($jobs as &$job) {
             if (!$job['provider_id'] && $job['status']==='starting') $job['status']='unconfirmed';
             $job['latestStatus']=$job['status']==='unconfirmed' ? 'Submission not confirmed. Remove this tile to dismiss it; the request may still complete.' : latestGenerationStatus($job);
+            $job['actionable']=actionableGeneration($job);
             $job=retryPublicFields($job)+$job;
-            unset($job['logs'],$job['provider_id'],$job['retry_enabled'],$job['retry_until'],$job['next_retry_at'],$job['retry_count'],$job['retry_cancelled_at']);
+            unset($job['logs'],$job['provider_id'],$job['retry_enabled'],$job['retry_until'],$job['next_retry_at'],$job['retry_count'],$job['retry_cancelled_at'],$job['retry_payload_key'],$job['created_at']);
         }
     }
     return ['outputs'=>$rows,'jobs'=>$jobs,'next'=>$more ? $rows[count($rows)-1]['id'] : null];

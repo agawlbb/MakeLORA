@@ -72,7 +72,7 @@ function retryCleanPayload(array $job): void {
     retryUpdate($job['id'],['retry_payload_key'=>null]);
 }
 function retryFinish(array $job,string $status,string $message): void {
-    retryUpdate($job['id'],['status'=>$status,'logs'=>$message,'next_retry_at'=>null]);
+    retryUpdate($job['id'],['status'=>$status,'logs'=>$message,'next_retry_at'=>null,'next_check_at'=>null,'manual_check_at'=>null]);
     retryCleanPayload($job);
 }
 function retryMaySubmit(array $job,int $now): bool {
@@ -221,7 +221,7 @@ function syncRetryGeneration(array $job,bool $force=false): array {
             return storedPrediction(retryJob($job['id']));
         }
         // A known accepted prediction is only polled, never resubmitted.
-        retryUpdate($job['id'],['manual_check_at'=>retryDate(time()+$failure->retryAfter),'next_check_at'=>retryDate(time()+max(300,$failure->retryAfter)),'next_retry_at'=>null]);
+        retryUpdate($job['id'],['manual_check_at'=>retryDate(time()+$failure->retryAfter),'next_check_at'=>(retryTimestamp($job['created_at'] ?? null)+GENERATION_RETRY_WINDOW>time() ? retryDate(min(retryTimestamp($job['created_at'])+GENERATION_RETRY_WINDOW,time()+max(300,$failure->retryAfter))):null),'next_retry_at'=>null]);
         throw $failure;
     }
 }

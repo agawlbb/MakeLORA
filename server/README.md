@@ -8,8 +8,9 @@ the VPS only when explicitly requested. The VM remains the development workspace
 Management requires the existing Firebase sign-in and current `vps_access` claim.
 The shared gateway enforces sign-in even for CSS. Device requests use only the
 pairing bearer credential; they do not follow browser sign-in redirects. The edge
-allows exactly `/MakeLORA/api.php` through to device authentication. Never expose
-other management routes without shared sign-in.
+forwards `/MakeLORA/api.php` to device authentication. The retired `/MakeLORA/events`
+route returns 403 so build 19 stops reconnecting.
+Management routes continue to require the shared sign-in.
 
 ## Deployment
 
@@ -27,6 +28,15 @@ change databases, or overwrite private settings/data. VPS routing, authenticatio
 main-page link and backup policy are tracked in `vps_admin`; keep that runbook
 current when changing infrastructure. Deployments use the canonical source and
 preserve live private state.
+
+### Request-driven correction — December 8, 2026
+
+The dedicated event container introduced earlier on December 8 is being retired.
+The existing shared frontend remains the PHP backend, with the same container
+identity, image, mounts and limits. FileBeans' passive `datasetEventsV1` endpoint
+remains available; MakeLORA subscribes only during a foreground export request.
+Build 19 completed TestFlight processing; the request-scoped client needs the
+replacement app release. See the request-stream and scheduling section below.
 
 ### Media cancellation and TCP retention
 
@@ -271,94 +281,72 @@ After deploying the event service and migration 010, explicitly retire the old t
 bash server/deploy/install-retry-worker.sh
 ```
 
-This explicit production activation step checks the running event service and
-schema before disabling the legacy timer. It does not build or start containers.
-The existing CLI remains available for a manual queue pass; `--check` validates
-its prerequisites without processing jobs or contacting Replicate.
+The installer prepares a systemd path watch and a bounded oneshot PHP task in
+`shared-frontend-web-1`; it does not start another container or a recurring timer.
+The CLI's `--check` validates prerequisites without processing provider jobs.
 
-### Persistent notifications and deadline scheduling
+### Request streams and single-deadline scheduling
 
-`bin/events.php` is a dedicated PHP CLI service outside Apache. It serves
-`/MakeLORA/events` through the existing TLS Caddy proxy, authenticating approved
-device bearer credentials before upgrading. Browser origins are rejected.
-Notifications contain only `resync` or `changed` with `gallery`/`datasets` topics;
-normal HTTP APIs continue to authorize and return all application data. Device
-revocation closes existing sockets. Reconnect always reloads current state.
+Approved bearer-authenticated GET requests use `action=generation_watch&ids=...`
+or `action=dataset_watch&id=...` on `api.php`. Responses are `text/event-stream`
+with JSON `snapshot`/`changed` events and a `pending` boolean. `denied` ends revoked
+access; `reconnect` renews a bounded request. Snapshot and changes refresh normal
+APIs; comment heartbeats do not query SQL or provider status.
 
-MakeLORA keeps an authenticated connection to FileBeans' `/v1/datasets/events`,
-advertised as `datasetEventsV1`, independent of app connections. Initial and
-subsequent invalidations reconcile known queued/processing exports through the
-normal vault-checked API. Dataset GET requests read saved state and never fetch
-FileBeans job status. Keepalive frames and notifications do not renew protected
-storage activity. Broken connections reconnect with backoff; there is no normal
-HTTP polling fallback.
+Only the visible foreground screen with actionable pending work connects. Each
+request occupies one Apache worker, releases PDO and project locks while waiting,
+and exits when work completes, the app leaves, or access is revoked. Disconnects
+are detected on output within the 15-second heartbeat interval; requests have a
+five-minute hard wall-clock deadline. Limit: one request per device, four overall.
+Reconnection is limited to a still-visible pending screen and backs off to 30s.
 
-Composer locks the current stable AMP WebSocket server **4.0.0**, client **2.0.2**
-and protocol library **2.0.5** (registry checked December 8, 2026). FileBeans uses
-the current stable Gorilla WebSocket **1.5.3**. Run `composer install` in `server`
-through `dev` when preparing source. The event runtime additionally requires
-`pcntl`, `posix`, PDO MySQL, cURL and the existing video tools. The tracked
-`deploy/Dockerfile.events` supplies those prerequisites; its image must be prepared
-on VM-laptop only when an image build is explicitly requested.
+Generation mutations wake active requests via four fixed private Unix datagram
+sockets. There is no durable UI notification outbox, hub, child-task pool, or
+always-on PHP process. Dismissed history and old labels do not establish pending
+work: a real accepted provider job or an eligible retained retry request is needed.
 
-State changes coalesce into five fixed private outbox markers, with at most one
-temporary marker per topic, and wake the service through a mode-0600 Unix socket.
-Failed wake delivery leaves markers for startup reconciliation. Event delivery is
-an invalidation hint, not an exactly-once log; authoritative state is reconciled
-on reconnect. Neither credentials nor media are included in notifications.
-The event loop retains no PDO connection; at most four bounded child processes
-perform blocking operations under the existing shared eight-connection permit
-budget. Idle time includes only connection maintenance, with no work queries.
+A pending export request opens FileBeans' authenticated `/v1/datasets/events`
+WebSocket. Its initial notification reconciles the selected export after
+subscription, closing the snapshot/handshake race. Further relevant events fetch
+status; no periodic FileBeans job fetch occurs. Ordinary dataset GETs read saved
+state. Closing the request or finishing the export closes upstream too. Passive
+notifications and keepalives do not extend FileBeans vault unlock activity.
 
-Retry jobs, accepted predictions and retained-input expiry determine one next
-wake deadline. Accepted predictions leave the submission retry queue. A missing
-completion callback allows a first status check after five minutes; subsequent
-checks wait ten, twenty, then thirty minutes, respecting longer provider delays.
-The durable `recovery_count` and `next_check_at` survive restarts. Explicit status
-checks have a separate `manual_check_at` throttle. Terminal jobs stop checks.
-Cleanup still follows the existing twelve-hour retention rules; no inputs means
-no recurring cleanup pass.
+Composer retains stable `amphp/websocket-client` 2.0.2 and protocol 2.0.5; the
+server package and dedicated HTTP server are removed. FileBeans stays on its
+existing deployed image; no FileBeans app release is necessary for this correction.
 
-Deployment order, only after a deployment request:
+A job mutation publishes a small private `work/requested` marker. The host's
+`makelora-pending-work.path` uses kernel file notifications, not a polling process.
+Its oneshot executes `bin/retry-generations.php` as UID/GID 33:33 inside the
+existing PHP container, under an inner 780-second execution bound. PHP returns
+only the next deadline as JSON. The lightweight host helper validates it and arms
+one absolute calendar timer, or removes the timer when no work remains. The same
+service reconciles once at boot; concurrent request markers remain for another
+pass. No Docker socket or systemd privileges enter the application container.
 
-1. Deploy the FileBeans API with `datasetEventsV1`; no FileBeans app release is
-   needed for this endpoint.
-2. Apply `migrations/010_generation_recovery.sql` once, then install the matching
-   MakeLORA source and VM-prepared event image.
-3. Use the tracked `shared-frontend` Compose profile `makelora-events` and Caddy
-   route in `vps_admin`. The new service has explicit 512 MiB memory/swap,
-   one-CPU, 64-process and 16 MiB temporary-storage limits and no host port.
-   Its private configuration/data mounts match the HTTP service, including the
-   SQL permits and Unix socket. If the private path is too long for a Unix
-   socket, set `event_socket` to a shorter path inside the shared private volume.
-4. Start only `makelora-events` with `--no-build`; validate `events.php --check`,
-   authenticated upgrade, denied anonymous upgrade, FileBeans notifications and
-   idle SQL release. Run `deploy/install-retry-worker.sh` to disable the minute
-   timer only after the event service is available.
-5. Build/release the updated MakeLORA app only after a separate app-build request.
-   Older apps retain their original polling until replaced. Automatic CI runs
-   source/server checks; the `build_app` dispatch remains opt-in.
+Submission retries keep their existing 30-minute/12-hour limits. Accepted jobs
+use callbacks first, then recovery after 5, 10, 20, and 30-minute intervals,
+respecting longer provider backoff. Recovery stops twelve hours after the original
+submission: state becomes unconfirmed, all automatic deadlines clear, and watching
+ends. Explicit checks and later valid callbacks still work; no new prediction is
+submitted for uncertain acceptance. Terminal updates clear scheduling timestamps.
 
-Validation uses `server/tests/test_events.py` for real AMP connections, child
-authentication, idle silence, shared updates, revocation, durable marker restart
-and synthetic HTTPS FileBeans completion. `retry_queue.php` covers missed callback
-recovery and backoff; `retry_schema.php` uses connection-local temporary MariaDB
-tables for migration, batches larger than five, locking and empty-queue deadlines.
-Dataset API tests confirm GET never polls exports. App lifecycle and edit-deferral
-tests are in `AppTests`; running iOS tests still requires an explicitly requested
-app test build. Source typechecking can use the existing `build_app=false` workflow.
+Only actual expiring private inputs arm cleanup. Originals supporting saved
+outputs never create idle cleanup wakes. Migration 011 clears obsolete timestamps
+on completed jobs and normalizes dismissed, old, non-retry submissions without
+asserting provider failure or deleting their history. It never contacts Replicate.
 
-December 8, 2026 source verification: MakeLORA implementation `6bccf34` passed
-[source-only validation 48053137646](https://github.com/agawlbb/MakeLORA/actions/runs/48053137646),
-including the app/test source typechecks, core tests, forty Python server tests,
-fake-provider generation/retry/Wan/media regressions and PHP syntax checks. The
-app-build job was skipped. Isolated VM temporary-table migration/deadline/batch
-checks also passed. FileBeans `1eb68f5` passed its service suite with the unchanged
-`TestRcloneCriticalErrorsAreReportedAndRedacted` excluded; that test independently
-fails against the VM's `rclone 1.60.1-DEV` error wording. New event/authentication,
-dataset and protection checks pass. No image/app build, deployment or production
-operation was performed. Synthetic test fixtures and the changed tests' Python
-caches were removed; no deployment bundle, raw report or task artifact is retained.
+Requested rollout: validate and install prepared source, apply migration 011,
+install the path/oneshot supervisor, retire only the event container/upstream,
+and gracefully reload PHP/Caddy. Remove obsolete source and its unused image after
+live checks. Preserve the shared frontend container and every unrelated project.
+TestFlight uses the next unused build number and standard `xcode-27` runners.
+
+Tests: `test_job_watch.py` exercises real PHP streams with disposable SQLite and
+HTTPS/WebSocket FileBeans fixtures; `test_scheduler.py` checks timer/marker races
+without touching systemd. PHP mocks and VM temporary SQL tables cover lifecycle,
+expiry, late callbacks, advisory locks and metadata cleanup.
 
 ### Gallery viewing and rerunning
 

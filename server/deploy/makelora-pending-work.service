@@ -1,0 +1,15 @@
+[Unit]
+Description=Run due MakeLORA PHP tasks and arm their next single deadline
+Requires=docker.service
+After=docker.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/libexec/makelora-pending-work
+TimeoutStartSec=900
+MemoryMax=64M
+TasksMax=16
+NoNewPrivileges=true
+
+[Install]
+WantedBy=multi-user.target

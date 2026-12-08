@@ -37,6 +37,7 @@ function query(string $sql,array $params=[]): object {
         if ($match[1]==='makelora_generation_attempts') $target=&$attempts;
         $fields=explode(',',$match[2]);
         foreach ($fields as $index=>$field) {
+            if (preg_match('/^([a-z_]+)=NULL$/',$field,$name)) { $target[$id][$name[1]]=null;continue; }
             if (!preg_match('/^([a-z_]+)=\?$/',$field,$name)) throw new RuntimeException('Unexpected update expression');
             $target[$id][$name[1]]=$params[$index];
         }
@@ -203,7 +204,7 @@ try {
     $reply=startGeneration($input,$device);
     check($reply['status']==='succeeded' && count($images)===1 && retryJob($reply['id'])['next_retry_at']===null,'Create HTTP 500 cannot overwrite a successful callback');
 
-    require_once dirname(__DIR__).'/src/event-work.php';
+    require_once dirname(__DIR__).'/src/pending-work.php';
     resetQueueFixture();$createCode=201;$createState='processing';
     $accepted=startGeneration($input,$device);$id=$accepted['id'];
     check(retryJob($id)['next_retry_at']===null,'Accepted predictions leave the submission retry queue');
@@ -225,6 +226,18 @@ try {
     $accepted=startGeneration($input,$device);$id=$accepted['id'];$jobs[$id]['retry_enabled']=0;
     $jobs[$id]['next_check_at']=retryDate(time()-1);recoverGeneration($id);
     check((int)$jobs[$id]['recovery_count']===1 && count($creates)===1,'Accepted jobs recover even when submission retries are disabled');
+
+    // An accepted run never causes indefinite polling or a second submission.
+    $jobs[$id]['created_at']=retryDate(time()-43201);
+    $jobs[$id]['next_check_at']=retryDate(time()-1);
+    $countBefore=count($creates);
+    recoverGeneration($id);
+    check($jobs[$id]['status']==='unconfirmed' && $jobs[$id]['next_check_at']===null,'Recovery stops after the original twelve-hour window');
+    check(!actionableGeneration($jobs[$id]) && count($creates)===$countBefore,'Expired uncertainty cannot keep a stream alive or resubmit');
+    $predictions[$jobs[$id]['provider_id']]['status']='succeeded';
+    $predictions[$jobs[$id]['provider_id']]['output']=['https://replicate.delivery/late.jpg'];
+    syncGeneration($jobs[$id],true);
+    check($jobs[$id]['status']==='succeeded' && $jobs[$id]['next_check_at']===null,'Late completion still archives after recovery expiry');
 
     resetQueueFixture();
     $orphan=retryPayloadPath(str_repeat('f',64).'.json');file_put_contents($orphan,'private orphan');touch($orphan,time()-43201);

@@ -102,13 +102,16 @@ timer. Passive change notifications do not keep protected content unlocked.
 The shared FileBeans connection is configured through the protected server
 management page. See [server setup](server/README.md#filebeans-dataset-storage).
 
-The foreground app shares one authenticated WebSocket to MakeLORA for gallery
-and dataset changes. MakeLORA maintains its own persistent connection to FileBeans
-for export notifications, including when no app is open. Reconnecting refreshes
-saved state; dataset refreshes wait until local editing or uploads finish.
-Accepted generations use completion callbacks, with delayed server checks only
-while an unresolved job may have missed its callback. Retry processing waits for
-new work or a recorded deadline rather than starting every minute.
+MakeLORA uses the existing shared PHP frontend. Live updates are ordinary open
+HTTP requests only while a foreground screen displays pending work. A pending
+export opens a FileBeans WebSocket within that request; it closes when watching
+ends. Dataset updates wait until local editing or uploads finish.
+
+Generation callbacks save completion even while the app is closed. One-time
+scheduled PHP tasks handle actual retry/recovery deadlines, with no resident
+MakeLORA service or empty-queue polling. Automatic recovery ends twelve hours
+after the original submission; manual checks and later callbacks remain valid.
+Dismissed history and completed jobs do not keep connections or tasks alive.
 
 ## Video clip editor
 

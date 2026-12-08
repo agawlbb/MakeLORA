@@ -6,10 +6,11 @@ import MakeLORACore
 private let accent = Color(red: 0.70, green: 0.91, blue: 0.43)
 
 struct RootView: View {
+    @State private var tab = 0
     var body: some View {
-        TabView {
-            DatasetView().tabItem { Label("Datasets", systemImage: "rectangle.stack") }
-            GenerationView().tabItem { Label("Generation", systemImage: "sparkles") }
+        TabView(selection: $tab) {
+            ServerDatasetsView(isSelected: tab == 0).tag(0).tabItem { Label("Datasets", systemImage: "rectangle.stack") }
+            GenerationView(isSelected: tab == 1).tag(1).tabItem { Label("Generation", systemImage: "sparkles") }
         }.tint(accent)
     }
 }

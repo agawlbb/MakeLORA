@@ -73,6 +73,7 @@ struct GenerationJob: Decodable, Identifiable {
     var retryUntil: Date? = nil
     var retryCount: Int? = nil
     var canCancelRetries: Bool? = nil
+    var actionable: Bool? = nil
     var isProcessing: Bool { ["submitting", "starting", "processing", "retry_submitting"].contains(status) }
 }
 private struct Prediction: Decodable {
@@ -134,6 +135,7 @@ struct WanGenerationOptions {
             if FileManager.default.fileExists(atPath: job.path) { try FileManager.default.removeItem(at: job) }
         } catch { self.error = "Could not restore generation session: \(error.localizedDescription)" }
     }
+    var watchedJobIDs: [String] { jobs.filter { $0.actionable == true }.map(\.id).sorted() }
     var galleryJobs: [GenerationJob] {
         var visible = jobs.map { job in
             var tile = job

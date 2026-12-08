@@ -1,3 +1,13 @@
+## December 8, 2026 — request-driven PHP correction
+
+Build 19 completed TestFlight processing with the superseded app-wide WebSocket
+client. The replacement removes that connection and watches pending work only
+while its screen is visible in the foreground, using the existing PHP API.
+Backend preparation removes the dedicated event container, uses single-deadline
+PHP tasks for real pending generations, limits recovery to twelve hours, and
+cleans historical job metadata. Deployment and replacement release are authorized;
+validation and delivery are in progress. The existing tester audience is unchanged.
+
 # Build and TestFlight
 
 The workflows follow [FanControlWatch](https://github.com/agawlbb/FanControlWatch)'s existing procedure, adapted to one iPhone and iPad app with no Watch target or push capabilities.

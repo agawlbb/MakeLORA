@@ -15,7 +15,7 @@ $db->exec(str_replace('CREATE TABLE IF NOT EXISTS','CREATE TEMPORARY TABLE',file
 $db->exec(file_get_contents(dirname(__DIR__).'/migrations/009_video_generation.sql'));
 $db->exec(file_get_contents(dirname(__DIR__).'/migrations/010_generation_recovery.sql'));
 require dirname(__DIR__).'/src/generation.php';
-require dirname(__DIR__).'/src/event-work.php';
+require_once dirname(__DIR__).'/src/pending-work.php';
 $root=sys_get_temp_dir().'/makelora-retry-sql-'.bin2hex(random_bytes(8));mkdir($root,0700);
 $config=['private_session_directory'=>$root,'base_url'=>'https://fixture.invalid'];
 $id=bin2hex(random_bytes(32));$attempt=bin2hex(random_bytes(32));$now=time();
@@ -51,12 +51,20 @@ try {
     dismissGeneration($id);
     check(!array_filter(galleryPage()['jobs'],static fn($row)=>$row['id']===$id),'Dismissal shared across gallery reads');
     for ($index=0;$index<6;$index++) {
-        query("INSERT INTO makelora_generations (id,device_id,status,retry_enabled,retry_until,next_retry_at,created_at) VALUES (?,?,'retry_scheduled',1,?,?,?)",
-            [bin2hex(random_bytes(32)),'fixture-device',retryDate($now-1),retryDate($now-1),retryDate($now)]);
+        query("INSERT INTO makelora_generations (id,device_id,status,retry_enabled,retry_until,next_retry_at,retry_payload_key,created_at) VALUES (?,?,'retry_scheduled',1,?,?,?,?)",
+            [bin2hex(random_bytes(32)),'fixture-device',retryDate($now-1),retryDate($now-1),str_repeat('e',64).'.json',retryDate($now)]);
     }
-    check(nextEventWork()<=$now,'Existing due work arms a deadline');
+    check(nextPendingWork()<=$now,'Existing due work arms a deadline');
     check(runGenerationRetryWorker()===5 && runGenerationRetryWorker()===1 && runGenerationRetryWorker()===0,'Due batches exceeding five drain without losing jobs');
-    check(nextEventWork()===null,'An empty queue with no retained inputs has no scheduled work');
+    check(nextPendingWork()===null,'An empty queue with no retained inputs has no scheduled work');
+    // Exercise the actual one-time cleanup against historical and terminal rows.
+    $old=bin2hex(random_bytes(32));$done=bin2hex(random_bytes(32));
+    query("INSERT INTO makelora_generations (id,device_id,status,created_at,dismissed_at) VALUES (?,?,'starting',?,?)",[$old,'fixture-device',retryDate($now-90000),retryDate($now-89000)]);
+    query("INSERT INTO makelora_generations (id,device_id,status,provider_id,created_at,next_check_at) VALUES (?,?,'succeeded','old-provider',?,?)",[$done,'fixture-device',retryDate($now-90000),retryDate($now-89000)]);
+    $db->exec(file_get_contents(dirname(__DIR__).'/migrations/011_job_lifecycle_cleanup.sql'));
+    check(retryJob($old)['status']==='unconfirmed' && retryJob($old)['dismissed_at']!==null,'Historical uncertainty remains dismissed without a failed prediction claim');
+    check(retryJob($done)['next_check_at']===null,'Migration clears terminal check timestamps');
+    check(nextPendingWork()===null,'Historical records never arm work');
     echo "VM temporary-table retry migrations, queue SQL, attempt lookup, locking and cleanup checks passed.\n";
 } finally {
     foreach (['retry-inputs','generation-inputs'] as $directory) {

@@ -38,7 +38,7 @@ function query(string $sql,array $params=[]): object {
     if (str_contains($sql,'makelora_generation_recipes')) $rows=fakeRecipeQuery($sql,$params);
     elseif (str_starts_with($sql,'INSERT INTO makelora_generations')) {
         [$id,$device,$model,$prompt,$hash]=$params;
-        $jobs[$id]=['id'=>$id,'device_id'=>$device,'model_name'=>$model,'prompt'=>$prompt,'callback_hash'=>$hash,'status'=>'starting','provider_id'=>null,'logs'=>null,'dismissed_at'=>null,'next_check_at'=>null];
+        $jobs[$id]=['id'=>$id,'device_id'=>$device,'model_name'=>$model,'prompt'=>$prompt,'callback_hash'=>$hash,'status'=>'starting','provider_id'=>null,'logs'=>null,'dismissed_at'=>null,'next_check_at'=>null,'created_at'=>gmdate('Y-m-d H:i:s')];
     } elseif (str_starts_with($sql,'UPDATE makelora_generations SET model_family')) {
         [$family,$model,$version,$id]=$params;
         $jobs[$id]['model_family']=$family;$jobs[$id]['provider_model']=$model;$jobs[$id]['provider_version']=$version;
@@ -52,6 +52,8 @@ function query(string $sql,array $params=[]): object {
         }
     } elseif (str_starts_with($sql,'UPDATE makelora_generations SET manual_check_at=?')) {
         $jobs[$params[2]]['manual_check_at']=$params[0];$jobs[$params[2]]['next_check_at']=$params[1];
+    } elseif (str_starts_with($sql,'UPDATE makelora_generations SET next_retry_at=NULL')) {
+        $jobs[$params[0]]['next_retry_at']=null;$jobs[$params[0]]['next_check_at']=null;$jobs[$params[0]]['manual_check_at']=null;
     } elseif (str_starts_with($sql,'UPDATE makelora_generations SET next_check_at=?')) {
         $jobs[$params[1]]['next_check_at']=$params[0];
     } elseif (str_starts_with($sql,'UPDATE makelora_generations SET dismissed_at')) {
@@ -60,7 +62,7 @@ function query(string $sql,array $params=[]): object {
         $jobs[$params[2]]['status']=$params[0]; $jobs[$params[2]]['logs']=$params[1];
     } elseif (str_starts_with($sql,'SELECT id,model_name AS model')) {
         foreach ($jobs as $job) if (($job['dismissed_at'] ?? null)===null && $job['status']!=='succeeded') {
-            $rows[]=['id'=>$job['id'],'model'=>$job['model_name'],'prompt'=>$job['prompt'],'status'=>$job['status'],'logs'=>$job['logs'],'provider_id'=>$job['provider_id']];
+            $rows[]=['id'=>$job['id'],'model'=>$job['model_name'],'prompt'=>$job['prompt'],'status'=>$job['status'],'logs'=>$job['logs'],'provider_id'=>$job['provider_id'],'created_at'=>$job['created_at']];
         }
         $rows=array_slice(array_reverse($rows),0,100);
     } elseif (str_starts_with($sql,'SELECT * FROM makelora_generations')) {

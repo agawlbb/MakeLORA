@@ -8,7 +8,8 @@ import MakeLORACore
 struct GenerationView: View {
     @EnvironmentObject private var store: GenerationStore
     @EnvironmentObject private var pairing: PairingStore
-    @EnvironmentObject private var events: ServerEventStore
+    var isSelected = true
+    private let statusStream = JobStatusStream()
     @Environment(\.scenePhase) private var phase
     @State private var serverSettings = false
     @State private var selectedModel: GenerationModel?
@@ -56,11 +57,14 @@ struct GenerationView: View {
             .toolbar { Button("Server", systemImage: "server.rack") { serverSettings = true } }
             .refreshable { await store.load(pairing.credential) }
         }
-        .task(id: "\(pairing.credential?.server.absoluteString ?? "")-\(pairing.credential?.token ?? "")-\(phase)") {
-            guard phase == .active else { return }
+        .task(id: "\(pairing.credential?.server.absoluteString ?? "")-\(pairing.credential?.token ?? "")-\(phase)-\(isSelected)") {
+            guard isSelected, phase == .active else { return }
             await store.load(pairing.credential)
         }
-        .onChange(of: events.galleryRevision) { _, _ in Task { await store.galleryChanged() } }
+        .task(id: "\(isSelected)-\(phase)-\(pairing.credential?.server.absoluteString ?? "")-\(pairing.credential?.token ?? "")-\(store.watchedJobIDs.joined(separator: ","))") {
+            guard isSelected, phase == .active, let credential = pairing.credential, !store.watchedJobIDs.isEmpty else { return }
+            await statusStream.watch(credential, action: "generation_watch", ids: store.watchedJobIDs) { await store.galleryChanged() }
+        }
         .sheet(isPresented: $serverSettings) { ServerView() }
         .sheet(item: $selectedModel) { GenerationComposer(model: $0) }
         .fullScreenCover(item: $selectedOutput) { GenerationDetail(output: $0) }
