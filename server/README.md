@@ -348,6 +348,18 @@ Dataset API tests confirm GET never polls exports. App lifecycle and edit-deferr
 tests are in `AppTests`; running iOS tests still requires an explicitly requested
 app test build. Source typechecking can use the existing `build_app=false` workflow.
 
+December 8, 2026 source verification: MakeLORA implementation `6bccf34` passed
+[source-only validation 48053137646](https://github.com/agawlbb/MakeLORA/actions/runs/48053137646),
+including the app/test source typechecks, core tests, forty Python server tests,
+fake-provider generation/retry/Wan/media regressions and PHP syntax checks. The
+app-build job was skipped. Isolated VM temporary-table migration/deadline/batch
+checks also passed. FileBeans `1eb68f5` passed its service suite with the unchanged
+`TestRcloneCriticalErrorsAreReportedAndRedacted` excluded; that test independently
+fails against the VM's `rclone 1.60.1-DEV` error wording. New event/authentication,
+dataset and protection checks pass. No image/app build, deployment or production
+operation was performed. Synthetic test fixtures and the changed tests' Python
+caches were removed; no deployment bundle, raw report or task artifact is retained.
+
 ### Gallery viewing and rerunning
 
 The app opens gallery photos full screen, fitting the available iPad/iPhone
