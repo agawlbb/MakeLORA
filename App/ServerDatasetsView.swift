@@ -6,6 +6,7 @@ import MakeLORACore
 
 struct ServerDatasetsView: View {
     @EnvironmentObject private var pairing: PairingStore
+    @EnvironmentObject private var events: ServerEventStore
     @Environment(\.scenePhase) private var phase
     @StateObject private var store = ServerDatasetStore()
     @State private var create = false
@@ -80,8 +81,8 @@ struct ServerDatasetsView: View {
             Button("Retry") { Task { await store.perform { if let id = store.project?.id { try await store.open(id) } else { try await store.refresh() } } } }
             Button("OK", role: .cancel) { store.error = nil }
         } message: { Text(store.error ?? "") }
-        .task(id: pairing.credential?.token) { store.configure(pairing.credential); if pairing.credential != nil { await store.perform { try await store.refresh() } } }
-        .onChange(of: phase) { _, value in if value == .active, pairing.credential != nil { Task { await store.perform { try await store.refresh() } } } }
+        .task(id: "\(pairing.credential?.server.absoluteString ?? "")-\(pairing.credential?.token ?? "")") { store.configure(pairing.credential); if pairing.credential != nil { await store.perform { try await store.refresh() } } }
+        .onChange(of: events.datasetRevision) { _, _ in store.datasetChanged() }
     }
 }
 
@@ -292,13 +293,8 @@ private struct ServerDatasetWorkspace: View {
             VStack(spacing: 12) { ProgressView("Uploading to FileBeans…"); Button("Cancel") { uploadTask?.cancel() } }
                 .padding().background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12))
         } }
-        .task(id: project.id) {
-            while !Task.isCancelled {
-                do { try await Task.sleep(for: .seconds(5)) } catch { return }
-                if phase == .active && !store.busy && editing == nil && pair == nil && browser == nil && !uploading { await store.poll(project.id) }
-            }
-        }
-        .onDisappear { uploadTask?.cancel(); cleanupPending() }
+        .onChange(of: editing != nil || pair != nil || browser != nil || importRoute != nil || uploading, initial: true) { _, deferred in store.updatesDeferred = deferred }
+        .onDisappear { store.updatesDeferred = false; uploadTask?.cancel(); cleanupPending() }
     }
     private func openClip(_ clip: ServerDatasetClip) {
         Task { await store.perform {

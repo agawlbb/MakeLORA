@@ -113,6 +113,33 @@ private struct DatasetServiceError: Decodable, LocalizedError {
     @Published var error: String?
     private(set) var credential: DeviceCredential?
     private let session: URLSession
+    var updatesDeferred = false { didSet { if !updatesDeferred { resumeUpdates() } } }
+    private var updateRequested = false
+    private var updating = false
+
+    func datasetChanged() { updateRequested = true; resumeUpdates() }
+    private func resumeUpdates() {
+        guard updateRequested, !updating, !busy, !updatesDeferred, credential != nil else { return }
+        updating = true
+        Task {
+            defer { updating = false; resumeUpdates() }
+            while updateRequested && !busy && !updatesDeferred {
+                updateRequested = false
+                let current = project
+                do {
+                    if let current {
+                        let data = try await request("dataset", id: current.id)
+                        guard project?.id == current.id else { continue }
+                        if busy || updatesDeferred || project?.revision != current.revision { updateRequested = true; return }
+                        project = try JSONDecoder().decode(ServerDataset.self, from: data)
+                    } else {
+                        try await refresh()
+                    }
+                } catch is CancellationError { return }
+                catch { self.error = error.localizedDescription; return }
+            }
+        }
+    }
 
     init(session: URLSession? = nil) {
         self.session = session ?? URLSession(configuration: .ephemeral, delegate: NoPairingRedirects(), delegateQueue: nil)
@@ -121,6 +148,7 @@ private struct DatasetServiceError: Decodable, LocalizedError {
     func configure(_ value: DeviceCredential?) {
         if credential?.server != value?.server || credential?.deviceID != value?.deviceID || credential?.token != value?.token {
             project = nil; projects = []; connection = nil; error = nil
+            updateRequested = false
         }
         credential = value
     }
@@ -147,7 +175,7 @@ private struct DatasetServiceError: Decodable, LocalizedError {
     }
     func perform(_ action: () async throws -> Void) async {
         guard !busy else { return }
-        busy = true; error = nil; defer { busy = false }
+        busy = true; error = nil; defer { busy = false; resumeUpdates() }
         do { try await action() }
         catch is CancellationError { }
         catch { self.error = error.localizedDescription }
@@ -161,13 +189,6 @@ private struct DatasetServiceError: Decodable, LocalizedError {
         let result = try JSONDecoder().decode(ServerDataset.self, from: await request("dataset", id: id))
         project = result
         try await activity(force: true)
-    }
-    func poll(_ id: String) async {
-        do {
-            let result = try JSONDecoder().decode(ServerDataset.self, from: await request("dataset", id: id))
-            guard project?.id == id else { return }; project = result
-        } catch is CancellationError { }
-        catch { self.error = error.localizedDescription }
     }
     func create(_ name: String, model: String) async throws {
         project = try JSONDecoder().decode(ServerDataset.self, from: await request("dataset_create", body: ["name": name, "model": model]))

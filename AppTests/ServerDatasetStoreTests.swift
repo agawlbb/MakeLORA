@@ -1,5 +1,6 @@
 import XCTest
 import Foundation
+import Combine
 @testable import MakeLORA
 
 private final class DatasetStubProtocol: URLProtocol {
@@ -25,6 +26,28 @@ private final class DatasetStubProtocol: URLProtocol {
         let store = ServerDatasetStore(session: URLSession(configuration: configuration))
         store.configure(DeviceCredential(server: URL(string: "https://api.fixture.invalid/MakeLORA")!, deviceID: "fixture", token: "fixture-only"))
         return store
+    }
+    func testNotificationsCoalesceAndWaitForUnsavedEditorChanges() async throws {
+        let store = makeStore()
+        let id = String(repeating: "a", count: 32)
+        func dataset(_ revision: Int) -> [String: Any] {
+            ["id": id, "name": "Fixture", "model": "qwen", "revision": revision, "videos": [], "clips": [], "exportStatus": "none"]
+        }
+        store.project = try JSONDecoder().decode(ServerDataset.self, from: JSONSerialization.data(withJSONObject: dataset(1)))
+        store.updatesDeferred = true
+        var reads = 0
+        DatasetStubProtocol.handler = { _ in reads += 1; return dataset(2) }
+        defer { DatasetStubProtocol.handler = nil }
+        store.datasetChanged(); store.datasetChanged()
+        for _ in 0..<20 { await Task.yield() }
+        XCTAssertEqual(reads, 0)
+        XCTAssertEqual(store.project?.revision, 1)
+        let refreshed = expectation(description: "Deferred notification refreshes after editing")
+        let observation = store.$project.filter { $0?.revision == 2 }.sink { _ in refreshed.fulfill() }
+        defer { observation.cancel() }
+        store.updatesDeferred = false
+        await fulfillment(of: [refreshed], timeout: 2)
+        XCTAssertEqual(reads, 1)
     }
     func testPickerSortsFoldersBeforeFilesByName() throws {
         let names = ["zebra.mp4", "beta", "Alpha.mp4", "alpha", "clip10.mp4", "clip2.mp4"]

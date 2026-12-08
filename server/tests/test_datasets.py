@@ -92,6 +92,7 @@ class DatasetTests(unittest.TestCase):
                         state['jobs'][key] = job
                     return self.respond(202, job)
                 if route.path.startswith('/v1/datasets/jobs/'):
+                    state['job_reads'] = state.get('job_reads', 0) + 1
                     key = route.path.split('/')[4]; return self.respond(200, state['jobs'][key])
                 if route.path == '/v1/capabilities': return self.respond(200, {'features': ['datasetMediaV1', 'datasetOriginalsV1']})
                 if route.path == '/v1/fs/sources': return self.respond(200, {'scopes': [{'name': 'fixture'}, {'name': 'excluded'}]})
@@ -123,6 +124,10 @@ class DatasetTests(unittest.TestCase):
             try { jsonResponse(generationVideoSource(datasetBody(),['id'=>str_repeat('d',32)])); }
             catch (FileBeansFailure $e) { fail($e->getMessage(),$e->status); }
             catch (InvalidArgumentException $e) { fail($e->getMessage()); }
+        }
+        if ($_GET['action']==='test_dataset_event') {
+            require_once dirname((new ReflectionFunction('datasetRead'))->getFileName()).'/event-work.php';
+            syncDatasetExports();jsonResponse(['ok'=>true]);
         }
         datasetsAPI($_GET['action'],['id'=>str_repeat('d',32),'status'=>'active']);
         ''' % (json.dumps(str(cls.private)), json.dumps(cls.base), json.dumps(str(ROOT / 'src/datasets.php')), json.dumps(str(ROOT / 'src/datasets.php'))))
@@ -318,6 +323,24 @@ class DatasetTests(unittest.TestCase):
         status, p = self.api('dataset', id=p['id']); self.assertEqual(p['exportFolder'], 'fixture / /rendered')
         files = [f.name for f in (self.private / 'datasets' / p['id']).iterdir()]
         self.assertEqual(sorted(files), ['lock', 'project.json'])
+    def test_dataset_reads_do_not_poll_exports_and_events_update_saved_status(self):
+        p = self.prepared()
+        manifest = self.private / 'datasets' / p['id'] / 'project.json'
+        saved = json.loads(manifest.read_text())
+        saved.update(exportJob='event-fixture', exportStatus='queued', exportRevision=saved['revision'])
+        manifest.write_text(json.dumps(saved))
+        self.state['jobs']['event-fixture'] = {'state': 'ready', 'result': {'source': 'fixture', 'path': '/event-output'}}
+        reads = self.state.get('job_reads', 0)
+        for _ in range(3):
+            status, cached = self.api('dataset', id=p['id'])
+            self.assertEqual(status, 200)
+            self.assertEqual(cached['exportStatus'], 'queued')
+        self.assertEqual(self.state.get('job_reads', 0), reads)
+        status, _ = self.api('test_dataset_event')
+        self.assertEqual(status, 200)
+        status, updated = self.api('dataset', id=p['id'])
+        self.assertEqual(updated['exportStatus'], 'ready')
+        self.assertEqual(updated['exportFolder'], 'fixture / /event-output')
     def test_locked_activity_preserves_edits(self):
         p = self.prepared(); self.state['locked'] = True
         status, error = self.api('dataset_activity', {}, id=p['id']); self.assertEqual(status, 423); self.assertEqual(error['code'], 'locked'); self.assertIn('FileBeans mobile app', error['error'])

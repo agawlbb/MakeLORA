@@ -1,0 +1,9 @@
+# Prepared on VM-laptop only; do not build this image on the VPS.
+FROM php:8.4.28-apache-bookworm@sha256:4920870fe522bc33b79781364545992d5a2c7f2a80ae06ff3ac657c486f2b8fb
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends ffmpeg \
+    && docker-php-ext-install pdo_mysql pcntl \
+    && rm -rf /var/lib/apt/lists/* \
+    && php -r 'foreach (["pdo_mysql", "pcntl", "posix", "curl", "openssl", "mbstring"] as $extension) { if (!extension_loaded($extension)) exit(1); }'
+USER 33:33
+ENTRYPOINT ["php", "/run/site-private/makelora/app/bin/events.php"]

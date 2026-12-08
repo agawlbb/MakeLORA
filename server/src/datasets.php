@@ -1,6 +1,7 @@
 <?php
 declare(strict_types=1);
 require_once __DIR__.'/filebeans.php';
+require_once __DIR__.'/events.php';
 function datasetRoot(): string { $root=datasetPrivateRoot().'/datasets';if (!is_dir($root)&&!mkdir($root,0700)&&!is_dir($root)) throw new RuntimeException('Dataset storage unavailable.');return $root; }
 function datasetID(mixed $id): string {
     if (!is_string($id) || !preg_match('/^[a-f0-9]{32}$/D',$id)) throw new InvalidArgumentException('Invalid dataset item.');
@@ -19,7 +20,11 @@ function datasetUpdate(string $id,callable $work): array {
     if (!is_dir($directory)) throw new InvalidArgumentException('Dataset no longer exists.');
     $handle=fopen($directory.'/lock','c');chmod($directory.'/lock',0600);
     if (!$handle || !flock($handle,LOCK_EX)) throw new RuntimeException('Dataset is busy.');
-    try { $project=datasetRead($id);$work($project);privateJSON($directory.'/project.json',$project);return $project; }
+    try {
+        $project=datasetRead($id);$before=$project;$work($project);
+        if ($project!==$before) { privateJSON($directory.'/project.json',$project);notifyChange('datasets'); }
+        return $project;
+    }
     finally { flock($handle,LOCK_UN);fclose($handle); }
 }
 function datasetBody(): array {
@@ -55,15 +60,11 @@ function datasetPublic(array $p,string $device): array {
     $p['exportFolder']=($p['exportStatus']==='ready'&&($p['exportRevision'] ?? -1)===$p['revision']) ? ($p['exportResult']['source'].' / '.$p['exportResult']['path']) : null;
     return $p;
 }
-function datasetSync(array &$p): void {
-    // Upgrade old references without reading/copying originals or running preparation jobs.
-    foreach ($p['videos'] as &$v) { unset($v['job']);$v['status']='ready';$v['error']=null; }unset($v);
-    $p['sourceMode']='original';
-    if (isset($p['exportJob'])&&in_array($p['exportStatus'],['queued','processing'],true)) {
-        try { $j=filebeansAPI('GET','datasets/jobs/'.$p['exportJob']); }
-        catch (FileBeansFailure $e) { if ($e->reason==='locked') { $p['exportStatus']='blocked';$p['exportError']=$e->getMessage();return; }throw $e; }
-        $p['exportStatus']=$j['state'];$p['exportError']=$j['error'] ?? null;
-        if ($j['state']==='ready') { $p['exportResult']=$j['result'];if ($p['exportRevision']!==$p['revision']) { $p['exportStatus']='stale';$p['exportError']='Dataset changed during rendering. Export again to include the changes.'; } }
+function applyDatasetExport(array &$p,array $job): void {
+    $p['exportStatus']=$job['state'];$p['exportError']=$job['error'] ?? null;
+    if ($job['state']==='ready') {
+        $p['exportResult']=$job['result'];
+        if ($p['exportRevision']!==$p['revision']) { $p['exportStatus']='stale';$p['exportError']='Dataset changed during rendering. Export again to include the changes.'; }
     }
 }
 function datasetReference(string $id,array $loc,array $meta): array {
@@ -138,10 +139,10 @@ function datasetsAPI(string $action,array $device): never {
         if ($action==='dataset_create'&&$method==='POST') {
             $body=datasetBody();$model=$body['model'] ?? 'wan';if (!in_array($model,['wan','qwen'],true)) throw new InvalidArgumentException('Choose a dataset model.');
             $id=bin2hex(random_bytes(16));$p=['id'=>$id,'name'=>datasetName($body['name'] ?? null),'model'=>$model,'clipDuration'=>datasetClipDuration($body['clipDuration'] ?? 5),'sourceMode'=>'original','revision'=>0,'videos'=>[],'clips'=>[],'exportStatus'=>'none','exportError'=>null];
-            mkdir(datasetPath($id),0700);privateJSON(datasetPath($id).'/project.json',$p);jsonResponse(datasetPublic($p,$device['id']),201);
+            mkdir(datasetPath($id),0700);privateJSON(datasetPath($id).'/project.json',$p);notifyChange('datasets');jsonResponse(datasetPublic($p,$device['id']),201);
         }
         $id=datasetID($_GET['id'] ?? null);
-        if ($action==='dataset'&&$method==='GET') { $p=datasetUpdate($id,static function(&$p){datasetSync($p);});jsonResponse(datasetPublic($p,$device['id'])); }
+        if ($action==='dataset'&&$method==='GET') jsonResponse(datasetPublic(datasetRead($id),$device['id']));
         if ($action==='dataset_activity'&&$method==='POST') { filebeansActivity(datasetRead($id));jsonResponse(['active'=>true]); }
         if ($action==='dataset_import'&&$method==='POST') {
             $body=datasetBody();$files=$body['files'] ?? null;if (!is_array($files)||count($files)<1||count($files)>100) throw new InvalidArgumentException('Choose 1–100 sources.');

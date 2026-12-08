@@ -1,1 +1,4 @@
-{"require":{"php":"^8.2","ext-pdo":"*","ext-pdo_mysql":"*","bacon/bacon-qr-code":"^3.0","ext-curl":"*"}}
+{"require":{"php":"^8.2","ext-pdo":"*","ext-pdo_mysql":"*","bacon/bacon-qr-code":"^3.0","ext-curl":"*",
+        "amphp/websocket-server": "^4.0",
+        "amphp/websocket-client": "^2.0",
+        "amphp/process": "^2.0"}}

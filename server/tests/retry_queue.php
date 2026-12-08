@@ -27,10 +27,10 @@ function query(string $sql,array $params=[]): object {
     } elseif (str_starts_with($sql,'INSERT INTO makelora_generation_attempts')) {
         [$id,$job,$number,$hash,$started]=$params;
         $attempts[$id]=['id'=>$id,'generation_id'=>$job,'attempt_no'=>$number,'callback_hash'=>$hash,'state'=>'submitting','started_at'=>$started,'provider_id'=>null];
-    } elseif (str_starts_with($sql,'UPDATE makelora_generations SET next_check_at=DATE_ADD')) {
+    } elseif (str_starts_with($sql,'UPDATE makelora_generations SET manual_check_at=DATE_ADD')) {
         $id=$params[0];
-        if (!$jobs[$id]['next_check_at'] || retryTimestamp($jobs[$id]['next_check_at'])<=time()) {
-            $jobs[$id]['next_check_at']=retryDate(time()+10);$affected=1;
+        if (!($jobs[$id]['manual_check_at'] ?? null) || retryTimestamp($jobs[$id]['manual_check_at'])<=time()) {
+            $jobs[$id]['manual_check_at']=retryDate(time()+10);$affected=1;
         }
     } elseif (preg_match('/^UPDATE (makelora_generations|makelora_generation_attempts) SET (.+) WHERE id=\?$/',$sql,$match)) {
         $id=array_pop($params);$target=&$jobs;
@@ -203,6 +203,29 @@ try {
     $reply=startGeneration($input,$device);
     check($reply['status']==='succeeded' && count($images)===1 && retryJob($reply['id'])['next_retry_at']===null,'Create HTTP 500 cannot overwrite a successful callback');
 
+    require_once dirname(__DIR__).'/src/event-work.php';
+    resetQueueFixture();$createCode=201;$createState='processing';
+    $accepted=startGeneration($input,$device);$id=$accepted['id'];
+    check(retryJob($id)['next_retry_at']===null,'Accepted predictions leave the submission retry queue');
+    check(retryTimestamp(retryJob($id)['next_check_at'])>=time()+299,'First missed-callback check waits five minutes');
+    foreach ([600,1200,1800,1800] as $delay) {
+        $jobs[$id]['next_check_at']=retryDate(time()-1);
+        recoverGeneration($id);
+        check(retryTimestamp(retryJob($id)['next_check_at'])>=time()+$delay-1,'Recovery increases delays up to thirty minutes');
+        check(count($creates)===1,'Recovery never creates a second paid prediction');
+    }
+    $providerID=$jobs[$id]['provider_id'];
+    $predictions[$providerID]['status']='succeeded';$predictions[$providerID]['output']=['https://replicate.delivery/recovered.jpg'];
+    $jobs[$id]['next_check_at']=retryDate(time()-1);recoverGeneration($id);
+    check(retryJob($id)['status']==='succeeded' && retryJob($id)['next_check_at']===null && count($images)===1,'Missed completion callback is recovered and stops checks');
+    recoverGeneration($id);
+    check(count($creates)===1 && count($images)===1,'Terminal recovery is idempotent');
+
+    resetQueueFixture();$createCode=201;$createState='processing';
+    $accepted=startGeneration($input,$device);$id=$accepted['id'];$jobs[$id]['retry_enabled']=0;
+    $jobs[$id]['next_check_at']=retryDate(time()-1);recoverGeneration($id);
+    check((int)$jobs[$id]['recovery_count']===1 && count($creates)===1,'Accepted jobs recover even when submission retries are disabled');
+
     resetQueueFixture();
     $orphan=retryPayloadPath(str_repeat('f',64).'.json');file_put_contents($orphan,'private orphan');touch($orphan,time()-43201);
     $partial=retryPayloadDirectory().'/.request-crash';file_put_contents($partial,'private partial');touch($partial,time()-43201);
@@ -212,8 +235,9 @@ try {
     catch (RuntimeException $error) { check($error->getMessage()==='Untrusted prediction history page.','History never leaks credentials to another host'); }
     echo "Offline retry scheduling, headless recovery, reconciliation, cancellation, retention, budgets, locking and race checks passed.\n";
 } finally {
-    foreach (['retry-inputs','outputs','generation-inputs'] as $folder) {
+    foreach (['retry-inputs','outputs','generation-inputs','events'] as $folder) {
         foreach (glob($root.'/'.$folder.'/*') ?: [] as $path) unlink($path);
+        if (is_file($root.'/'.$folder.'/.lock')) unlink($root.'/'.$folder.'/.lock');
         if (is_dir($root.'/'.$folder)) rmdir($root.'/'.$folder);
     }
     unlink($root.'/replicate-token');rmdir($root);

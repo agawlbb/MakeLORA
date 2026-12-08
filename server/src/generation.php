@@ -1,6 +1,7 @@
 <?php
 declare(strict_types=1);
 require_once __DIR__.'/private-session.php';
+require_once __DIR__.'/events.php';
 require_once __DIR__.'/retry-queue.php';
 require_once __DIR__.'/generation-recipes.php';
 require_once __DIR__.'/generation-models.php';
@@ -49,7 +50,7 @@ function provider(string $path, ?array $body = null): array {
     $retryAfter=30;
     curl_setopt_array($curl, [CURLOPT_RETURNTRANSFER=>true, CURLOPT_TIMEOUT=>60,
         CURLOPT_HEADERFUNCTION=>static function($handle,string $header) use (&$retryAfter): int {
-            if (preg_match('/^Retry-After:\s*([0-9]+)/i',$header,$match)) $retryAfter=max(5,min(300,(int)$match[1]));
+            if (preg_match('/^Retry-After:\s*([0-9]+)/i',$header,$match)) $retryAfter=max(5,(int)$match[1]);
             return strlen($header);
         },
         CURLOPT_HTTPHEADER=>['Authorization: Bearer '.$token,'Content-Type: application/json']]);
@@ -121,7 +122,7 @@ function latestGenerationStatus(array $job): string {
 function storedPrediction(array $job): array {
     return retryPublicFields($job) + ['id'=>$job['id'],'status'=>$job['status'],'logs'=>$job['logs'] ?? '', 'latestStatus'=>latestGenerationStatus($job),
         'error'=>in_array($job['status'],['failed','canceled'],true) ? latestGenerationStatus($job) : null,
-        'retryAfter'=>isset($job['next_check_at']) ? max(0,strtotime($job['next_check_at'].' UTC')-time()) : 0];
+        'retryAfter'=>isset($job['manual_check_at']) ? max(0,strtotime($job['manual_check_at'].' UTC')-time()) : 0];
 }
 function syncGeneration(array $job, bool $force=false, bool $direct=false): array {
     global $db;
@@ -129,7 +130,7 @@ function syncGeneration(array $job, bool $force=false, bool $direct=false): arra
     if (in_array($job['status'],['succeeded','failed','canceled'],true)) return storedPrediction($job);
     if (!$job['provider_id']) return storedPrediction(array_merge($job,['status'=>'unconfirmed']));
     if (!$force) {
-        $claim=query('UPDATE makelora_generations SET next_check_at=DATE_ADD(UTC_TIMESTAMP(),INTERVAL 10 SECOND) WHERE id=? AND (next_check_at IS NULL OR next_check_at<=UTC_TIMESTAMP())',[$job['id']]);
+        $claim=query('UPDATE makelora_generations SET manual_check_at=DATE_ADD(UTC_TIMESTAMP(),INTERVAL 10 SECOND) WHERE id=? AND (manual_check_at IS NULL OR manual_check_at<=UTC_TIMESTAMP())',[$job['id']]);
         if ($claim->rowCount()===0) return storedPrediction(query('SELECT * FROM makelora_generations WHERE id=?',[$job['id']])->fetch());
     }
     // Always re-fetch the provider response; never trust webhook output URLs.
@@ -140,7 +141,7 @@ function syncGeneration(array $job, bool $force=false, bool $direct=false): arra
             query('UPDATE makelora_generations SET status=?,logs=? WHERE id=?',['failed',$error->getMessage(),$job['id']]);
             return storedPrediction(array_merge($job,['status'=>'failed','logs'=>$error->getMessage()]));
         }
-        query('UPDATE makelora_generations SET next_check_at=? WHERE id=?',[$next,$job['id']]);
+        query('UPDATE makelora_generations SET manual_check_at=?,next_check_at=? WHERE id=?',[$next,retryDate(time()+max(300,$error->retryAfter)),$job['id']]);
         throw $error;
     }
     return archiveGenerationPrediction($job,$prediction);
@@ -254,7 +255,10 @@ function startGeneration(array $input, array $device): array {
         query('UPDATE makelora_generations SET status=?,logs=? WHERE id=?',[$status,$error->getMessage(),$id]);
         $error->respond($id,$status);
     }
-    query('UPDATE makelora_generations SET provider_id=? WHERE id=?',[$prediction['id'],$id]);
+    query('UPDATE makelora_generations SET provider_id=?,next_check_at=? WHERE id=?',[$prediction['id'],retryDate(time()+300),$id]);
+    if (in_array($prediction['status'],['succeeded','failed','canceled'],true)) {
+        return archiveGenerationPrediction(retryJob($id),$prediction);
+    }
     return ['id'=>$id,'status'=>$prediction['status'],'logs'=>'','latestStatus'=>latestGenerationStatus(['status'=>$prediction['status'],'logs'=>'']),'error'=>null];
 }
 function galleryPage(string $before=''): array {

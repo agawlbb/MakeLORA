@@ -145,21 +145,23 @@ struct WanGenerationOptions {
         if let localJob { visible = [localJob] + visible.filter { $0.id != localJob.id } }
         return visible
     }
-    func watchGallery() async {
-        while !Task.isCancelled {
-            for job in jobs where job.isProcessing && (nextChecks[job.id] ?? .distantPast) <= Date() {
-                await checkStatus(job)
-                if Task.isCancelled { return }
-            }
-            guard await refreshGallery() else { return }
-            do { try await Task.sleep(for: .seconds(3)) } catch { return }
+    private var galleryRefreshRequested = false
+    private var refreshingGallery = false
+    func galleryChanged() async {
+        galleryRefreshRequested = true
+        guard !refreshingGallery else { return }
+        refreshingGallery = true
+        defer { refreshingGallery = false }
+        while galleryRefreshRequested && !Task.isCancelled {
+            galleryRefreshRequested = false
+            await refreshGallery()
         }
     }
     func checkStatus(_ job: GenerationJob) async {
         guard let credential = activeCredential else { return }
         do {
             let data = try await request("prediction", credential: credential, id: job.id)
-            guard activeCredential?.deviceID == credential.deviceID, activeCredential?.server == credential.server else { return }
+            guard activeCredential?.deviceID == credential.deviceID, activeCredential?.server == credential.server, activeCredential?.token == credential.token else { return }
             let reply = try JSONDecoder().decode(Prediction.self, from: data)
             checkErrors[job.id] = nil
             nextChecks[job.id] = Date().addingTimeInterval(Double(max(10, reply.retryAfter ?? 0)))
@@ -169,7 +171,7 @@ struct WanGenerationOptions {
             }
             if reply.status == "succeeded" { await refreshGallery() }
         } catch {
-            guard !Task.isCancelled, activeCredential?.deviceID == credential.deviceID, activeCredential?.server == credential.server else { return }
+            guard !Task.isCancelled, activeCredential?.deviceID == credential.deviceID, activeCredential?.server == credential.server, activeCredential?.token == credential.token else { return }
             // Status errors stay on their tile, rather than repeatedly interrupting with an alert.
             checkErrors[job.id] = error.localizedDescription
             nextChecks[job.id] = Date().addingTimeInterval(Double(max(10, (error as? GenerationServiceError)?.retryAfter ?? 30)))
@@ -208,13 +210,13 @@ struct WanGenerationOptions {
     func imageData(_ output: GenerationOutput) async throws -> Data {
         guard let credential = activeCredential else { throw URLError(.userAuthenticationRequired) }
         let data = try await request("output", credential: credential, id: output.id)
-        guard activeCredential?.deviceID == credential.deviceID, activeCredential?.server == credential.server else { throw URLError(.cancelled) }
+        guard activeCredential?.deviceID == credential.deviceID, activeCredential?.server == credential.server, activeCredential?.token == credential.token else { throw URLError(.cancelled) }
         return data
     }
     private func verifiedData(_ action: String, output: GenerationOutput) async throws -> Data {
         guard let credential = activeCredential else { throw URLError(.userAuthenticationRequired) }
         let data = try await request(action, credential: credential, id: output.id)
-        guard activeCredential?.deviceID == credential.deviceID, activeCredential?.server == credential.server else { throw URLError(.cancelled) }
+        guard activeCredential?.deviceID == credential.deviceID, activeCredential?.server == credential.server, activeCredential?.token == credential.token else { throw URLError(.cancelled) }
         return data
     }
     func generationDetails(_ output: GenerationOutput) async throws -> GenerationDetails {
@@ -242,7 +244,7 @@ struct WanGenerationOptions {
         let (temporary, response) = try await session.download(for: request)
         defer { try? FileManager.default.removeItem(at: temporary) }
         try Task.checkCancellation()
-        guard activeCredential?.deviceID == credential.deviceID, activeCredential?.server == credential.server else { throw URLError(.cancelled) }
+        guard activeCredential?.deviceID == credential.deviceID, activeCredential?.server == credential.server, activeCredential?.token == credential.token else { throw URLError(.cancelled) }
         guard let http = response as? HTTPURLResponse, http.statusCode == 200, http.mimeType == "video/mp4" else { throw URLError(.badServerResponse) }
         let count = try temporary.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0
         guard count > 0, count <= 250_000_000 else { throw URLError(.dataLengthExceedsMaximum) }
@@ -265,14 +267,14 @@ struct WanGenerationOptions {
                 if before == nil { currentJobs = page.jobs ?? [] }
                 collected.append(contentsOf: page.outputs); before = page.next
             } while before != nil
-            guard activeCredential?.deviceID == credential.deviceID, activeCredential?.server == credential.server else { return false }
+            guard activeCredential?.deviceID == credential.deviceID, activeCredential?.server == credential.server, activeCredential?.token == credential.token else { return false }
             outputs = collected; jobs = currentJobs
             let ids = Set(currentJobs.map(\.id))
             nextChecks = nextChecks.filter { ids.contains($0.key) }
             checkErrors = checkErrors.filter { ids.contains($0.key) }
             return true
         } catch {
-            if Task.isCancelled { return false }
+            if Task.isCancelled || activeCredential?.token != credential.token || activeCredential?.server != credential.server { return false }
             outputs = []; jobs = [] // Never retain a gallery after failed access verification.
             self.error = error.localizedDescription
             return false
@@ -290,6 +292,7 @@ struct WanGenerationOptions {
             request.httpBody = try JSONSerialization.data(withJSONObject: body)
         }
         let (data, response) = try await session.data(for: request)
+        guard activeCredential?.server == credential.server, activeCredential?.deviceID == credential.deviceID, activeCredential?.token == credential.token else { throw CancellationError() }
         guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
             if var serviceError = try? JSONDecoder().decode(GenerationServiceError.self, from: data) { serviceError.httpStatus = (response as? HTTPURLResponse)?.statusCode; throw serviceError }
             throw NSError(domain: "Generation", code: (response as? HTTPURLResponse)?.statusCode ?? 0,
@@ -298,17 +301,20 @@ struct WanGenerationOptions {
         return data
     }
     func load(_ credential: DeviceCredential?) async {
-        let changed = activeCredential?.deviceID != credential?.deviceID || activeCredential?.server != credential?.server
+        let changed = activeCredential?.deviceID != credential?.deviceID || activeCredential?.server != credential?.server || activeCredential?.token != credential?.token
         activeCredential = credential
         if changed || credential == nil { models = []; outputs = []; jobs = []; localJob = nil; nextChecks = [:]; checkErrors = [:] }
         guard let credential else { return }
         do {
             struct Catalog: Decodable { let models: [GenerationModel] }
             let catalog = try JSONDecoder().decode(Catalog.self, from: await request("models", credential: credential))
-            guard activeCredential?.deviceID == credential.deviceID, activeCredential?.server == credential.server else { return }
+            guard activeCredential?.deviceID == credential.deviceID, activeCredential?.server == credential.server, activeCredential?.token == credential.token else { return }
             models = catalog.models
             await refreshGallery()
-        } catch { self.error = error.localizedDescription }
+        } catch {
+            guard activeCredential?.server == credential.server, activeCredential?.token == credential.token else { return }
+            self.error = error.localizedDescription
+        }
     }
     func videoSource(_ location: FileBeansLocation, revision: String? = nil) async throws -> GenerationVideoSource {
         guard let credential = activeCredential else { throw URLError(.userAuthenticationRequired) }
@@ -344,6 +350,7 @@ struct WanGenerationOptions {
             await refreshGallery()
             return .submitted
         } catch {
+            guard activeCredential?.server == credential.server, activeCredential?.token == credential.token else { return .failed }
             self.error = error.localizedDescription
             if let service = error as? GenerationServiceError, let id = service.jobID {
                 jobs.insert(GenerationJob(id: id, model: model.displayName, prompt: prompt, status: service.jobStatus ?? "unconfirmed", latestStatus: service.error), at: 0)

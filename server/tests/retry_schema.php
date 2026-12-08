@@ -13,7 +13,9 @@ function fail(string $message,int $code=400): never { throw new RuntimeException
 function check(bool $condition,string $message): void { if (!$condition) throw new RuntimeException($message); }
 $db->exec(str_replace('CREATE TABLE IF NOT EXISTS','CREATE TEMPORARY TABLE',file_get_contents(dirname(__DIR__).'/migrations/008_generation_recipes.sql')));
 $db->exec(file_get_contents(dirname(__DIR__).'/migrations/009_video_generation.sql'));
+$db->exec(file_get_contents(dirname(__DIR__).'/migrations/010_generation_recovery.sql'));
 require dirname(__DIR__).'/src/generation.php';
+require dirname(__DIR__).'/src/event-work.php';
 $root=sys_get_temp_dir().'/makelora-retry-sql-'.bin2hex(random_bytes(8));mkdir($root,0700);
 $config=['private_session_directory'=>$root,'base_url'=>'https://fixture.invalid'];
 $id=bin2hex(random_bytes(32));$attempt=bin2hex(random_bytes(32));$now=time();
@@ -48,9 +50,18 @@ try {
     check(retryJob($id)['provider_id']==='fixture-provider','Cancellation preserves an accepted run');
     dismissGeneration($id);
     check(!array_filter(galleryPage()['jobs'],static fn($row)=>$row['id']===$id),'Dismissal shared across gallery reads');
+    for ($index=0;$index<6;$index++) {
+        query("INSERT INTO makelora_generations (id,device_id,status,retry_enabled,retry_until,next_retry_at,created_at) VALUES (?,?,'retry_scheduled',1,?,?,?)",
+            [bin2hex(random_bytes(32)),'fixture-device',retryDate($now-1),retryDate($now-1),retryDate($now)]);
+    }
+    check(nextEventWork()<=$now,'Existing due work arms a deadline');
+    check(runGenerationRetryWorker()===5 && runGenerationRetryWorker()===1 && runGenerationRetryWorker()===0,'Due batches exceeding five drain without losing jobs');
+    check(nextEventWork()===null,'An empty queue with no retained inputs has no scheduled work');
     echo "VM temporary-table retry migrations, queue SQL, attempt lookup, locking and cleanup checks passed.\n";
 } finally {
-    foreach (glob($root.'/retry-inputs/*') ?: [] as $path) unlink($path);
-    if (is_dir($root.'/retry-inputs')) rmdir($root.'/retry-inputs');
+    foreach (['retry-inputs','generation-inputs'] as $directory) {
+        foreach (glob($root.'/'.$directory.'/*') ?: [] as $path) unlink($path);
+        if (is_dir($root.'/'.$directory)) rmdir($root.'/'.$directory);
+    }
     rmdir($root);
 }

@@ -12,6 +12,11 @@ return [
  // Shared by web and CLI workers. Must be 1–8; keep 8 unless measured load
  // supports a smaller limit. All workers must share the private directory.
  'database_connection_limit'=>8,
+ // Dedicated event service; publish only through the existing TLS reverse proxy.
+ 'event_listen'=>'0.0.0.0:8091',
+ // Optional shorter Unix socket path if the private directory path is long.
+ // Must be inside private storage shared by the HTTP and event containers.
+ // 'event_socket'=>'/var/www-data/makelora/events.sock',
  // Pre-create outside ALL web roots and Git checkouts, owned by the PHP user,
  // mode 0700. Sessions and the persistent provider token use mode 0600.
  // Never serve this path. Session expiry does not remove the provider token.

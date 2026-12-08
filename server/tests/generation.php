@@ -43,12 +43,15 @@ function query(string $sql,array $params=[]): object {
         [$family,$model,$version,$id]=$params;
         $jobs[$id]['model_family']=$family;$jobs[$id]['provider_model']=$model;$jobs[$id]['provider_version']=$version;
     } elseif (str_starts_with($sql,'UPDATE makelora_generations SET provider_id')) {
-        $jobs[$params[1]]['provider_id']=$params[0];
-    } elseif (str_starts_with($sql,'UPDATE makelora_generations SET next_check_at=DATE_ADD')) {
-        $next=$jobs[$params[0]]['next_check_at'] ?? null;
+        if (str_contains($sql,'next_check_at=?')) { $jobs[$params[2]]['provider_id']=$params[0];$jobs[$params[2]]['next_check_at']=$params[1]; }
+        else $jobs[$params[1]]['provider_id']=$params[0];
+    } elseif (str_starts_with($sql,'UPDATE makelora_generations SET manual_check_at=DATE_ADD')) {
+        $next=$jobs[$params[0]]['manual_check_at'] ?? null;
         if ($next===null || strtotime($next.' UTC')<=time()) {
-            $jobs[$params[0]]['next_check_at']=gmdate('Y-m-d H:i:s',time()+10); $affected=1;
+            $jobs[$params[0]]['manual_check_at']=gmdate('Y-m-d H:i:s',time()+10); $affected=1;
         }
+    } elseif (str_starts_with($sql,'UPDATE makelora_generations SET manual_check_at=?')) {
+        $jobs[$params[2]]['manual_check_at']=$params[0];$jobs[$params[2]]['next_check_at']=$params[1];
     } elseif (str_starts_with($sql,'UPDATE makelora_generations SET next_check_at=?')) {
         $jobs[$params[1]]['next_check_at']=$params[0];
     } elseif (str_starts_with($sql,'UPDATE makelora_generations SET dismissed_at')) {
@@ -155,17 +158,18 @@ try {
     check($upcoming['jobs'][0]['id']===$id && $upcoming['jobs'][0]['latestStatus']==='Starting…','Pending tile identity and status');
     check(!isset($upcoming['jobs'][0]['logs']),'Gallery excludes log history');
     $prediction=['id'=>'provider-job','status'=>'processing','logs'=>"Loading\nRendering 75%\n",'output'=>null];
-    $jobs[$id]['next_check_at']=null;
+    $jobs[$id]['manual_check_at']=null;
     $reply=callAPI('prediction',$other)->data;
     check($reply['latestStatus']==='Rendering 75%','Status polling returns only latest display message');
     check(callAPI('gallery',$other)->data['jobs'][0]['latestStatus']==='Rendering 75%','Shared tile advances to latest status');
     $calls=$providerCalls;
     check(callAPI('prediction',$other)->data['status']==='processing','Cached provider state returned');
     check($providerCalls===$calls,'Shared cache prevents duplicate provider polling');
-    $jobs[$id]['next_check_at']=null; $providerHTTP=429; $retryAfter=60;
+    $jobs[$id]['manual_check_at']=null; $providerHTTP=429; $retryAfter=3600;
     try { syncGeneration($jobs[$id]); throw new RuntimeException('Throttling accepted'); }
     catch (ProviderFailure $failure) {
-        check($failure->httpStatus===429 && $failure->retryAfter===60,'Rate limit and retry delay retained');
+        check($failure->httpStatus===429 && $failure->retryAfter===3600,'Long provider Retry-After is retained');
+        check(strtotime($jobs[$id]['next_check_at'].' UTC')>=time()+3599,'Automatic recovery respects a longer provider delay');
     }
     $calls=$providerCalls;
     check(callAPI('prediction',$other)->data['status']==='processing','Throttled prediction retains recoverable state');
@@ -241,7 +245,7 @@ try {
     check(!array_filter(galleryPage()['jobs'],fn($row)=>$row['id']===$uncertainID),'Callback cannot restore dismissed tile');
     // A missing provider prediction terminates polling and remains dismissible.
     $missingID=str_repeat('e',64);
-    $jobs[$missingID]=array_merge($jobs[$id],['id'=>$missingID,'status'=>'processing','next_check_at'=>null,'dismissed_at'=>null]);
+    $jobs[$missingID]=array_merge($jobs[$id],['id'=>$missingID,'status'=>'processing','next_check_at'=>null,'manual_check_at'=>null,'dismissed_at'=>null]);
     $providerHTTP=404;
     check(syncGeneration($jobs[$missingID])['status']==='failed','Missing provider prediction is terminal');
     $providerHTTP=201;

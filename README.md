@@ -97,10 +97,18 @@ Only Export dataset encodes, trims, or crops media. Outputs are published in a
 new folder in the selected FileBeans destination; originals stay unchanged.
 Unlock protected content through a FileBeans mobile app, then retry in MakeLORA.
 Dataset operations and active playback/rendering reset the one-hour inactivity
-timer. Passive status polling does not keep protected content unlocked.
+timer. Passive change notifications do not keep protected content unlocked.
 
 The shared FileBeans connection is configured through the protected server
 management page. See [server setup](server/README.md#filebeans-dataset-storage).
+
+The foreground app shares one authenticated WebSocket to MakeLORA for gallery
+and dataset changes. MakeLORA maintains its own persistent connection to FileBeans
+for export notifications, including when no app is open. Reconnecting refreshes
+saved state; dataset refreshes wait until local editing or uploads finish.
+Accepted generations use completion callbacks, with delayed server checks only
+while an unresolved job may have missed its callback. Retry processing waits for
+new work or a recorded deadline rather than starting every minute.
 
 ## Video clip editor
 

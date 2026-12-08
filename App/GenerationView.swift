@@ -8,6 +8,7 @@ import MakeLORACore
 struct GenerationView: View {
     @EnvironmentObject private var store: GenerationStore
     @EnvironmentObject private var pairing: PairingStore
+    @EnvironmentObject private var events: ServerEventStore
     @Environment(\.scenePhase) private var phase
     @State private var serverSettings = false
     @State private var selectedModel: GenerationModel?
@@ -55,11 +56,11 @@ struct GenerationView: View {
             .toolbar { Button("Server", systemImage: "server.rack") { serverSettings = true } }
             .refreshable { await store.load(pairing.credential) }
         }
-        .task(id: "\(pairing.credential?.deviceID ?? "")-\(phase)") {
+        .task(id: "\(pairing.credential?.server.absoluteString ?? "")-\(pairing.credential?.token ?? "")-\(phase)") {
             guard phase == .active else { return }
             await store.load(pairing.credential)
-            await store.watchGallery()
         }
+        .onChange(of: events.galleryRevision) { _, _ in Task { await store.galleryChanged() } }
         .sheet(isPresented: $serverSettings) { ServerView() }
         .sheet(item: $selectedModel) { GenerationComposer(model: $0) }
         .fullScreenCover(item: $selectedOutput) { GenerationDetail(output: $0) }
@@ -81,7 +82,7 @@ private struct GenerationProgressTile: View {
                 if job.isProcessing { ProgressView().controlSize(.large) }
                 else { Image(systemName: ["retry_scheduled", "retry_paused"].contains(job.status) ? "clock.arrow.circlepath" : (job.status == "paused" ? "pause.circle" : "exclamationmark.circle")).font(.largeTitle).foregroundStyle(.secondary) }
                 Text(job.latestStatus).font(.caption).multilineTextAlignment(.center).lineLimit(3)
-                if job.status == "paused" {
+                if job.isProcessing || job.status == "paused" || (job.status == "unconfirmed" && !job.id.hasPrefix("submission-")) {
                     Button("Check status") { Task { await store.checkStatus(job) } }.font(.caption)
                 }
             }

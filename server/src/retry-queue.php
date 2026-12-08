@@ -30,7 +30,7 @@ function retryJob(string $id): array {
     return $job;
 }
 function retryUpdate(string $id,array $values): void {
-    $allowed=['status','logs','provider_id','next_retry_at','retry_count','retry_cancelled_at','retry_payload_key','next_check_at'];
+    $allowed=['status','logs','provider_id','next_retry_at','retry_count','retry_cancelled_at','retry_payload_key','next_check_at','manual_check_at'];
     foreach (array_keys($values) as $key) if (!in_array($key,$allowed,true)) throw new LogicException('Invalid retry update.');
     query('UPDATE makelora_generations SET '.implode(',',array_map(static fn($key)=>$key.'=?',array_keys($values))).' WHERE id=?',[...array_values($values),$id]);
 }
@@ -177,7 +177,7 @@ function submitRetryAttempt(array $job): void {
         // A process or response failure after POST is ambiguous; reconcile before any new POST.
         $fresh=retryJob($job['id']);
         if ($fresh['provider_id']) {
-            if ($fresh['status']!=='succeeded') retryUpdate($job['id'],['next_retry_at'=>retryDate(time()+60)]);
+            if ($fresh['status']!=='succeeded') retryUpdate($job['id'],['next_retry_at'=>null,'next_check_at'=>retryDate(time()+300)]);
         } else {
             retryAttemptUpdate($attemptID,['state'=>'uncertain']);
             retrySchedule($fresh,'Submission response could not be confirmed. Checking the previous attempt before retrying.');
@@ -189,7 +189,7 @@ function acceptRetryPrediction(string $jobID,string $attemptID,array $prediction
     if (!is_string($prediction['id'] ?? null) || !preg_match('/^[a-zA-Z0-9_-]{1,100}$/D',$prediction['id'])) throw new RuntimeException('Invalid provider prediction.');
     retryAttemptUpdate($attemptID,['provider_id'=>$prediction['id'],'state'=>$prediction['status']]);
     $job=retryJob($jobID);
-    if ($job['status']!=='succeeded' && (!$job['provider_id'] || $job['provider_id']===$prediction['id'])) retryUpdate($jobID,['provider_id'=>$prediction['id'],'status'=>in_array($prediction['status'],['starting','processing'],true) ? $prediction['status']:'processing','next_retry_at'=>retryDate(time()+60)]);
+    if ($job['status']!=='succeeded' && (!$job['provider_id'] || $job['provider_id']===$prediction['id'])) retryUpdate($jobID,['provider_id'=>$prediction['id'],'status'=>in_array($prediction['status'],['starting','processing'],true) ? $prediction['status']:'processing','next_retry_at'=>null,'next_check_at'=>$job['next_check_at'] ?? retryDate(time()+300)]);
     retryCleanPayload($job); // Confirmed acceptance means the input is no longer needed for resubmission.
     handleRetryPrediction($jobID,$attemptID,$prediction);
 }
@@ -201,14 +201,14 @@ function handleRetryPrediction(string $jobID,string $attemptID,array $prediction
     archiveGenerationPrediction($before,$prediction,(int)$attempt['attempt_no']*10000,$before['provider_id']!==$prediction['id']);
     $job=retryJob($jobID);
     if (in_array($job['status'],['succeeded','failed','canceled'],true)) {
-        retryUpdate($jobID,['next_retry_at'=>null]);retryCleanPayload($job);
-    } else { retryUpdate($jobID,['next_retry_at'=>retryDate(time()+60)]); }
+        retryUpdate($jobID,['next_retry_at'=>null,'next_check_at'=>null]);retryCleanPayload($job);
+    } else { retryUpdate($jobID,['next_retry_at'=>null]); }
     return storedPrediction(retryJob($jobID));
 }
 function syncRetryGeneration(array $job,bool $force=false): array {
     if (!$job['provider_id'] || in_array($job['status'],['succeeded','failed','canceled','retry_expired','retry_canceled'],true)) return storedPrediction($job);
     if (!$force) {
-        $claim=query('UPDATE makelora_generations SET next_check_at=DATE_ADD(UTC_TIMESTAMP(),INTERVAL 10 SECOND) WHERE id=? AND (next_check_at IS NULL OR next_check_at<=UTC_TIMESTAMP())',[$job['id']]);
+        $claim=query('UPDATE makelora_generations SET manual_check_at=DATE_ADD(UTC_TIMESTAMP(),INTERVAL 10 SECOND) WHERE id=? AND (manual_check_at IS NULL OR manual_check_at<=UTC_TIMESTAMP())',[$job['id']]);
         if ($claim->rowCount()===0) return storedPrediction(retryJob($job['id']));
     }
     $attempt=query('SELECT * FROM makelora_generation_attempts WHERE generation_id=? AND provider_id=?',[$job['id'],$job['provider_id']])->fetch();
@@ -221,7 +221,7 @@ function syncRetryGeneration(array $job,bool $force=false): array {
             return storedPrediction(retryJob($job['id']));
         }
         // A known accepted prediction is only polled, never resubmitted.
-        retryUpdate($job['id'],['next_check_at'=>retryDate(time()+$failure->retryAfter),'next_retry_at'=>retryDate(time()+GENERATION_RETRY_INTERVAL)]);
+        retryUpdate($job['id'],['manual_check_at'=>retryDate(time()+$failure->retryAfter),'next_check_at'=>retryDate(time()+max(300,$failure->retryAfter)),'next_retry_at'=>null]);
         throw $failure;
     }
 }

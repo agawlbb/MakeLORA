@@ -55,6 +55,7 @@ try {
         try { generationSettings(array_replace($replaceInput,$override));throw new RuntimeException('Invalid replacement input accepted'); }
         catch (Reply $reply) { check($reply->status===400,'Replacement validates before paid request'); }
     }
+    $prediction=['id'=>'replace-provider','status'=>'starting'];
     $created=startGeneration($replaceInput,['id'=>'device-a','status'=>'active']);$replaceID=$created['id'];
     $body=json_decode($transport->options[CURLOPT_POSTFIELDS],true);
     check(str_ends_with($transport->url,'/models/'.WAN_REPLACE_PROVIDER.'/predictions'),'Replacement official endpoint');
@@ -64,6 +65,7 @@ try {
     check($settings['resolution']==='720' && $settings['mergeAudio']===true && $settings['goFast']===true,'Replacement settings retained');
     check(file_get_contents(recipeInputPath($recipes[$replaceID]['input_key']))===base64_decode('AAAA'),'Character image retained for run again');
     $downloadBytes=file_get_contents(__DIR__.'/fixtures/wan-output.mp4');
+    $prediction=['id'=>'replace-provider','status'=>'succeeded','output'=>'https://replicate.delivery/video.mp4'];
     archiveGenerationPrediction($jobs[$replaceID],$prediction);
     $replacementOutputs=array_values(array_filter($images,fn($o)=>$o['generation_id']===$replaceID));
     check(count($replacementOutputs)===1 && $replacementOutputs[0]['media_type']==='video','Replacement output archived as video');

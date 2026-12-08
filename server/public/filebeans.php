@@ -2,6 +2,7 @@
 declare(strict_types=1);
 require dirname(__DIR__).'/src/bootstrap.php';
 require dirname(__DIR__).'/src/filebeans.php';
+require_once dirname(__DIR__).'/src/events.php';
 $notice='';$saved=[];
 try {
     datasetPrivateRoot();ini_set('session.use_strict_mode','1');session_name('makelora_filebeans');
@@ -14,7 +15,7 @@ try {
         $old=filebeansSettings();if ($token==='') { if ($url!==$old['url']) throw new InvalidArgumentException('Enter the token for the new server.');$token=$old['token']; }
         if (!preg_match('/^[\x21-\x7e]{16,1024}$/D',$token)||!$sources||count($sources)>32) throw new InvalidArgumentException('Enter a token and allowed source names.');
         foreach ($sources as $source) if (strlen($source)>100||preg_match('/[\x00-\x1f]/',$source)) throw new InvalidArgumentException('Invalid source name.');
-        privateJSON(datasetPrivateRoot().'/filebeans.json',['url'=>$url,'token'=>$token,'sources'=>$sources]);$notice='FileBeans connection saved.';
+        privateJSON(datasetPrivateRoot().'/filebeans.json',['url'=>$url,'token'=>$token,'sources'=>$sources]);notifyChange('configuration');$notice='FileBeans connection saved.';
     }
     $saved=filebeansSettings();
 } catch (Throwable $e) { $notice=$e instanceof InvalidArgumentException ? $e->getMessage() : 'FileBeans configuration unavailable.'; }
