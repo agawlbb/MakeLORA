@@ -95,4 +95,4 @@ jobs:
           trap 'rm -rf "$modules"' EXIT
           xcrun swiftc -emit-module -parse-as-library -module-name MakeLORACore -target arm64-apple-ios17.0-simulator -sdk "$sdk" Sources/MakeLORACore/*.swift -emit-module-path "$modules/MakeLORACore.swiftmodule"
           xcrun swiftc -emit-module -enable-testing -parse-as-library -module-name MakeLORA -target arm64-apple-ios17.0-simulator -sdk "$sdk" -I "$modules" App/*.swift -emit-module-path "$modules/MakeLORA.swiftmodule"
-          xcrun swiftc -typecheck -parse-as-library -module-name MakeLORATests -target arm64-apple-ios17.0-simulator -sdk "$sdk" -I "$modules" -F "$platform/Developer/Library/Frameworks" AppTests/*.swift
+          xcrun swiftc -typecheck -parse-as-library -module-name MakeLORATests -target arm64-apple-ios17.0-simulator -sdk "$sdk" -I "$modules" -I "$platform/Developer/usr/lib" -F "$platform/Developer/Library/Frameworks" AppTests/*.swift
