@@ -147,6 +147,7 @@ struct WanGenerationOptions {
     }
     private var galleryRefreshRequested = false
     private var refreshingGallery = false
+    private var galleryRequestID = UUID()
     func galleryChanged() async {
         galleryRefreshRequested = true
         guard !refreshingGallery else { return }
@@ -254,6 +255,8 @@ struct WanGenerationOptions {
         return url
     }
     @discardableResult func refreshGallery() async -> Bool {
+        let requestID = UUID()
+        galleryRequestID = requestID
         guard let credential = activeCredential else { outputs = []; jobs = []; return false }
         do {
             struct Gallery: Decodable { let outputs: [GenerationOutput]; let jobs: [GenerationJob]?; let next: String? }
@@ -267,14 +270,14 @@ struct WanGenerationOptions {
                 if before == nil { currentJobs = page.jobs ?? [] }
                 collected.append(contentsOf: page.outputs); before = page.next
             } while before != nil
-            guard activeCredential?.deviceID == credential.deviceID, activeCredential?.server == credential.server, activeCredential?.token == credential.token else { return false }
+            guard galleryRequestID == requestID, activeCredential?.deviceID == credential.deviceID, activeCredential?.server == credential.server, activeCredential?.token == credential.token else { return false }
             outputs = collected; jobs = currentJobs
             let ids = Set(currentJobs.map(\.id))
             nextChecks = nextChecks.filter { ids.contains($0.key) }
             checkErrors = checkErrors.filter { ids.contains($0.key) }
             return true
         } catch {
-            if Task.isCancelled || activeCredential?.token != credential.token || activeCredential?.server != credential.server { return false }
+            if Task.isCancelled || galleryRequestID != requestID || activeCredential?.token != credential.token || activeCredential?.server != credential.server { return false }
             outputs = []; jobs = [] // Never retain a gallery after failed access verification.
             self.error = error.localizedDescription
             return false

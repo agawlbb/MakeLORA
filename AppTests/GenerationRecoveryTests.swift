@@ -4,15 +4,21 @@ import Foundation
 
 private final class GenerationStubProtocol: URLProtocol {
     static var handler: ((URLRequest) throws -> (Int, [String: Any]))?
+    static var delivery: ((URLRequest, @escaping () -> Void) -> Void)?
     override class func canInit(with request: URLRequest) -> Bool { true }
     override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
     override func startLoading() {
         do {
             let (code, body) = try Self.handler!(request)
             let response = HTTPURLResponse(url: request.url!, statusCode: code, httpVersion: nil, headerFields: ["Content-Type": "application/json"])!
-            client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
-            client?.urlProtocol(self, didLoad: try JSONSerialization.data(withJSONObject: body))
-            client?.urlProtocolDidFinishLoading(self)
+            let data = try JSONSerialization.data(withJSONObject: body)
+            let deliver = {
+                self.client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+                self.client?.urlProtocol(self, didLoad: data)
+                self.client?.urlProtocolDidFinishLoading(self)
+            }
+            if let delivery = Self.delivery { delivery(request, deliver) }
+            else { deliver() }
         } catch { client?.urlProtocol(self, didFailWithError: error) }
     }
     override func stopLoading() {}
@@ -48,6 +54,33 @@ private func generationBody(_ request: URLRequest) throws -> [String: Any] {
     }
     private func submit(_ store: GenerationStore) async {
         await store.generate(credential: credential, model: model, image: Data([1]), prompt: "Edit", ratio: "match_input_image", scale: 1, seed: "")
+    }
+    func testOlderGalleryResponseCannotReplaceNewerSnapshot() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer {
+            try? FileManager.default.removeItem(at: directory)
+            GenerationStubProtocol.handler = nil; GenerationStubProtocol.delivery = nil
+        }
+        var galleries = 0
+        var held: (() -> Void)?
+        let waiting = expectation(description: "Initial gallery response held")
+        GenerationStubProtocol.handler = { request in
+            if generationAction(request) == "models" { return (200, ["models": []]) }
+            galleries += 1
+            return (200, ["outputs": [["id": galleries == 1 ? "old" : "new", "model": "Fixture", "prompt": "Edit", "date": "2026-12-08T00:00:00Z"]], "jobs": []])
+        }
+        GenerationStubProtocol.delivery = { request, deliver in
+            if generationAction(request) == "gallery" && held == nil {
+                held = deliver; waiting.fulfill()
+            } else { deliver() }
+        }
+        let store = GenerationStore(directory: directory, session: session())
+        let initial = Task { await store.load(credential) }
+        await fulfillment(of: [waiting], timeout: 2)
+        let updated = await store.refreshGallery()
+        XCTAssertTrue(updated)
+        held?(); await initial.value
+        XCTAssertEqual(store.outputs.first?.id, "new")
     }
     func testLegacyPendingMarkerAndRejectionDoNotBlockAnotherSubmission() async throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
