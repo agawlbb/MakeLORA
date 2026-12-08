@@ -57,6 +57,15 @@ try {
     check(nextPendingWork()<=$now,'Existing due work arms a deadline');
     check(runGenerationRetryWorker()===5 && runGenerationRetryWorker()===1 && runGenerationRetryWorker()===0,'Due batches exceeding five drain without losing jobs');
     check(nextPendingWork()===null,'An empty queue with no retained inputs has no scheduled work');
+    // A crashed, non-retry submission cannot retain its photo indefinitely.
+    $abandoned=bin2hex(random_bytes(32));$inputKey=$abandoned.'.jpg';
+    query("INSERT INTO makelora_generations (id,device_id,status,created_at) VALUES (?,?,'starting',?)",[$abandoned,'fixture-device',retryDate($now-43210)]);
+    query("INSERT INTO makelora_generation_recipes (generation_id,settings_json,input_key,created_at) VALUES (?,?,?,?)",[$abandoned,'{}',$inputKey,retryDate($now-43210)]);
+    $inputPath=recipeDirectory().'/'.$inputKey;file_put_contents($inputPath,'private expired input');touch($inputPath,$now-43210);
+    check(nextPendingWork()<=$now,'An unconfirmed submission photo has one real expiry deadline');
+    runPendingWork();
+    check(retryJob($abandoned)['status']==='unconfirmed' && !is_file($inputPath),'Expired orphan submission loses its input without claiming provider failure');
+    check(nextPendingWork()===null,'Expiry cleanup cannot perpetuate an idle wake');
     // Exercise the actual one-time cleanup against historical and terminal rows.
     $old=bin2hex(random_bytes(32));$done=bin2hex(random_bytes(32));
     query("INSERT INTO makelora_generations (id,device_id,status,created_at,dismissed_at) VALUES (?,?,'starting',?,?)",[$old,'fixture-device',retryDate($now-90000),retryDate($now-89000)]);

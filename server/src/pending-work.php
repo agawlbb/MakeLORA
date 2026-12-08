@@ -91,7 +91,7 @@ function nextPendingWork(): ?int {
             $name=$file->getFilename();
             if (!preg_match('/^(?:[a-f0-9]{64}\.(?:json|jpg)|\.(?:request|input)-.+)$/D',$name)) continue;
             if (str_ends_with($name,'.jpg') && !str_starts_with($name,'.input-')) {
-                $active=query("SELECT COUNT(*) FROM makelora_generation_recipes r JOIN makelora_generations g ON g.id=r.generation_id WHERE r.input_key=? AND (g.status IN ('starting','processing','retry_submitting','retry_scheduled','retry_paused') OR EXISTS (SELECT 1 FROM makelora_outputs o WHERE o.generation_id=g.id AND o.deleted_at IS NULL))",[$name])->fetchColumn();
+                $active=query("SELECT COUNT(*) FROM makelora_generation_recipes r JOIN makelora_generations g ON g.id=r.generation_id WHERE r.input_key=? AND ((g.status IN ('starting','processing','retry_submitting','retry_scheduled','retry_paused') AND g.created_at>DATE_SUB(UTC_TIMESTAMP(),INTERVAL 12 HOUR) AND ((g.provider_id IS NOT NULL AND g.provider_id<>'') OR g.retry_enabled=1)) OR EXISTS (SELECT 1 FROM makelora_outputs o WHERE o.generation_id=g.id AND o.deleted_at IS NULL))",[$name])->fetchColumn();
                 if ($active) continue;
             }
             $consider($file->getMTime()+GENERATION_RETRY_WINDOW+1);
@@ -100,6 +100,9 @@ function nextPendingWork(): ?int {
     return $next;
 }
 function runPendingWork(): void {
+    // A request interrupted before a create response can leave 'starting'
+    // without evidence of accepted work. Expire that uncertainty, never resubmit.
+    query("UPDATE makelora_generations SET status='unconfirmed',next_retry_at=NULL,next_check_at=NULL,manual_check_at=NULL WHERE status IN ('starting','processing') AND provider_id IS NULL AND retry_enabled=0 AND created_at<=DATE_SUB(UTC_TIMESTAMP(),INTERVAL 12 HOUR)");
     runGenerationRetryWorker();
     $rows=query("SELECT id FROM makelora_generations WHERE provider_id IS NOT NULL AND provider_id<>'' AND next_check_at IS NOT NULL AND (next_check_at<=UTC_TIMESTAMP() OR created_at<=DATE_SUB(UTC_TIMESTAMP(),INTERVAL 12 HOUR)) AND status NOT IN ('succeeded','failed','canceled','retry_expired','retry_canceled') ORDER BY next_check_at,id LIMIT 5")->fetchAll();
     foreach ($rows as $row) recoverGeneration($row['id']);
