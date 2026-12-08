@@ -8,7 +8,10 @@ Type=oneshot
 ExecStart=/usr/local/libexec/makelora-pending-work
 TimeoutStartSec=900
 MemoryMax=64M
-TasksMax=16
+TasksMax=32
+RuntimeDirectory=makelora-work
+RuntimeDirectoryMode=0700
+RuntimeDirectoryPreserve=yes
 NoNewPrivileges=true
 
 [Install]

@@ -16,7 +16,7 @@ class SchedulerTests(unittest.TestCase):
         self.temp = tempfile.TemporaryDirectory(prefix='ml-schedule-')
         self.addCleanup(self.temp.cleanup)
         self.root = Path(self.temp.name)
-        for name, value in [('MARKER', self.root/'requested'), ('CLAIM', self.root/'processing'), ('UNIT', self.root/'work.timer')]:
+        for name, value in [('MARKER', self.root/'requested'), ('CLAIM', self.root/'processing'), ('UNIT', self.root/'work.timer'), ('FAILURE', self.root/'failure-since')]:
             p = patch.object(worker, name, value); p.start(); self.addCleanup(p.stop)
 
     def test_empty_queue_has_no_timer_or_repeated_invocation(self):
@@ -57,6 +57,12 @@ class SchedulerTests(unittest.TestCase):
             self.assertIsInstance(arm.call_args.args[0], int)
         self.assertFalse(worker.MARKER.exists())
         self.assertTrue(worker.CLAIM.exists())
+
+    def test_supervisor_failure_cannot_schedule_indefinite_idle_work(self):
+        worker.FAILURE.write_text('1')
+        with patch.object(worker, 'run', side_effect=RuntimeError('unavailable')), patch.object(worker, 'arm') as arm:
+            with self.assertRaises(RuntimeError): worker.main()
+            arm.assert_called_once_with(None)
 
     def test_deadline_is_data_never_a_shell_command(self):
         for value in [True, '$(touch /tmp/unwanted)', -1]:

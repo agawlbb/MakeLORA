@@ -11,6 +11,7 @@ PRIVATE = Path('/opt/services/shared-frontend/data/makelora/private')
 MARKER = PRIVATE / 'work/requested'
 CLAIM = PRIVATE / 'work/processing'
 UNIT = Path('/etc/systemd/system/makelora-pending-work.timer')
+FAILURE = Path('/run/makelora-work/failure-since')
 
 def run(*args, **kwargs):
     return subprocess.run(args, check=True, **kwargs)
@@ -54,10 +55,17 @@ def main():
             raise ValueError('Invalid PHP work response')
         arm(value['next'])
         CLAIM.unlink(missing_ok=True)
+        FAILURE.unlink(missing_ok=True)
     except Exception:
         # Retry this interrupted activation, not an empty queue scan. The next
         # successful SQL snapshot disarms the timer if no work remains.
-        arm(int(time.time()) + 60)
+        now = int(time.time())
+        try:
+            with FAILURE.open('x') as state: state.write(str(now))
+        except FileExistsError:
+            pass
+        since = int(FAILURE.read_text())
+        arm(min(now + 60, since + 43200) if now < since + 43200 else None)
         raise
 
 if __name__ == '__main__':
