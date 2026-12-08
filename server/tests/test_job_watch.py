@@ -97,6 +97,17 @@ class WatchTests(unittest.TestCase):
         self.assertFalse((self.private / "events").exists())
         self.assertFalse((self.private / "work/requested").exists())
 
+    def test_client_cancellation_releases_waiting_php_request(self):
+        self.start()
+        connection, response = self.connect()
+        self.assertTrue(self.event(response)["pending"])
+        response.close(); connection.close()
+        deadline = time.monotonic() + 32
+        while list(self.private.glob("live-*.sock")) and time.monotonic() < deadline:
+            time.sleep(.05)
+        self.assertFalse(list(self.private.glob("live-*.sock")), "Disconnect must release its worker and socket")
+        self.assertFalse((self.private / "work/requested").exists())
+
     def test_history_cannot_keep_a_request_open(self):
         self.db.execute("UPDATE makelora_generations SET provider_id=NULL,status='starting',dismissed_at=datetime('now'),created_at='2026-01-01'"); self.db.commit()
         self.start()

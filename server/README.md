@@ -31,12 +31,25 @@ preserve live private state.
 
 ### Request-driven correction — December 8, 2026
 
-The dedicated event container introduced earlier on December 8 is being retired.
+Backend deployment finished and verified from `47c7467` (app client `1b62b3c`).
+The dedicated event container introduced earlier on December 8 is removed.
 The existing shared frontend remains the PHP backend, with the same container
 identity, image, mounts and limits. FileBeans' passive `datasetEventsV1` endpoint
 remains available; MakeLORA subscribes only during a foreground export request.
-Build 19 completed TestFlight processing; the request-scoped client needs the
-replacement app release. See the request-stream and scheduling section below.
+Migration 011 normalized three abandoned starting records into the existing nine
+dismissed unconfirmed records, and cleared 45 successful-job check timestamps.
+There are zero actionable jobs, retry/status deadlines, SQL connections, live
+request sockets, pending markers or timers. Four retained originals support saved
+outputs; no media was deleted. All 795 prepared runtime/source files match their
+deployed SHA256 values. The shared frontend retains ID `34040c87b41f` and its
+December 4 start time; settings fingerprint is unchanged. The old container/image,
+outbox/socket, daemon packages and deployment candidates are absent.
+
+TestFlight build 20 is in workflow
+[48072324669](https://github.com/agawlbb/MakeLORA/actions/runs/48072324669), with
+client source `1b62b3c`, on the standard `xcode-27` runner. iPad tests passed;
+archive/upload/Apple verification remain in progress. Build 19 completed earlier
+with the retired app-wide connection. No FileBeans mobile/Pi changes are needed.
 
 ### Media cancellation and TCP retention
 
@@ -296,8 +309,8 @@ APIs; comment heartbeats do not query SQL or provider status.
 Only the visible foreground screen with actionable pending work connects. Each
 request occupies one Apache worker, releases PDO and project locks while waiting,
 and exits when work completes, the app leaves, or access is revoked. Disconnects
-are detected on output within the 15-second heartbeat interval; requests have a
-five-minute hard wall-clock deadline. Limit: one request per device, four overall.
+are detected on output; the cancellation regression releases within two 15-second
+heartbeats. A broken network is bounded by the five-minute request deadline. Limit: one request per device, four overall.
 Reconnection is limited to a still-visible pending screen and backs off to 30s.
 
 Generation mutations wake active requests via four fixed private Unix datagram
