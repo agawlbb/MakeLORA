@@ -29,6 +29,26 @@ main-page link and backup policy are tracked in `vps_admin`; keep that runbook
 current when changing infrastructure. Deployments use the canonical source and
 preserve live private state.
 
+### Boot ordering correction — deployed December 9, 2026
+
+Deployment of `42f6f5e` finished and verified. The installed
+`/etc/systemd/system/makelora-pending-work.path` and the matching application
+source under `private/makelora/app/deploy` both have SHA256
+`a2b136388552114338b11996f9848ba52fc62bc111a143ef7463324ac70a579b`.
+The watcher no longer waits for Docker; the worker retains its Docker requirement
+and ordering. After daemon reload and watcher restart, the live multi-user boot
+transaction passed `systemd-analyze verify` with no dependency diagnostics.
+
+The watcher is enabled and active, the worker remains enabled, the host reports
+`running`, and no units are failed. All fifteen production containers retained
+their identities, start times, restart counts and health states; private settings
+and the worker unit are unchanged. Public management returned 302, unauthenticated
+device status 401, and protected video media 403. GitHub validation
+[48288755580](https://github.com/agawlbb/MakeLORA/actions/runs/48288755580) passed.
+Both atomic-install temporary files were removed; no task artifacts remain.
+No reboot was performed during this deployment. No deployment or app build is
+pending for this correction.
+
 ### Request-driven correction — December 8, 2026
 
 Backend deployment finished and verified from `47c7467` (app client `1b62b3c`).
