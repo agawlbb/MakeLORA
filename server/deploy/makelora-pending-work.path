@@ -1,6 +1,6 @@
 [Unit]
 Description=Wake MakeLORA only when a request changes pending work
-After=docker.service
+# Path units start before paths.target/basic.target; only the worker waits for Docker.
 
 [Path]
 PathExists=/opt/services/shared-frontend/data/makelora/private/work/requested

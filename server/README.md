@@ -340,6 +340,11 @@ one absolute calendar timer, or removes the timer when no work remains. The same
 service reconciles once at boot; concurrent request markers remain for another
 pass. No Docker socket or systemd privileges enter the application container.
 
+The path watcher starts before `paths.target` and `basic.target`, without waiting
+for Docker. Only `makelora-pending-work.service` requires and starts after Docker.
+Ordering the watcher after Docker creates a boot cycle through `paths.target`
+and `basic.target`, which can cause systemd to drop Docker's start job.
+
 Submission retries keep their existing 30-minute/12-hour limits. Accepted jobs
 use callbacks first, then recovery after 5, 10, 20, and 30-minute intervals,
 respecting longer provider backoff. Recovery stops twelve hours after the original
@@ -360,8 +365,10 @@ TestFlight uses the next unused build number and standard `xcode-27` runners.
 
 Tests: `test_job_watch.py` exercises real PHP streams with disposable SQLite and
 HTTPS/WebSocket FileBeans fixtures; `test_scheduler.py` checks timer/marker races
-without touching systemd. PHP mocks and VM temporary SQL tables cover lifecycle,
-expiry, late callbacks, advisory locks and metadata cleanup.
+without touching systemd. `test_boot_order.py` verifies an isolated boot transaction
+with `systemd-analyze`, including a reproduction of the former Docker ordering
+cycle; it does not start services. PHP mocks and VM temporary SQL tables cover
+lifecycle, expiry, late callbacks, advisory locks and metadata cleanup.
 
 ### Gallery viewing and rerunning
 
